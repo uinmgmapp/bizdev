@@ -13,6 +13,8 @@ Part 2 (live): quotations on a lead with a cost structure (cost types, unit cost
 
 Catalog (live): products and services with their cost per unit and an optional cost breakdown into parts (device, licences, man-days). Sales Administration and the BD head keep it. In a quotation, Add from catalog brings items in with their costs (an item with parts becomes one line per part, printed as one row under the item name), the total cost and the price for the target margin show before any price is set, and prices can be set line by line, at the target margin, or as a total spread over the lines.
 
-Next: negotiation to contract and closing, implementation, and Sales Administration tools.
+Part 3 (live): Close as won makes a contract from the lead (and its sent quotation), with the customer reference, value, dates and a renewal reminder; recording it as signed with the signed file (private bucket bd-contracts) marks the lead won. Contracts are handed over to Implementation, who accept them. Renewals due show in My work; Renew makes the next period as a draft. Lost leads keep a reason category and competitor.
+
+Next: implementation (or Project Management) and Sales Administration tools.
 
 Data lives in the core Supabase project (uinmgm-core), schema `bd`. `src/shared` is copied from `packages/shared` in uinmgmapp/uinmgmapp.github.io. Build: `npm ci && npm run build`. Pushing to main publishes through GitHub Actions (Pages needs the repository to be public).
