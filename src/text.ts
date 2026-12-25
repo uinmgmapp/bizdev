@@ -1,6 +1,9 @@
 import { lang } from './shared/i18n';
 
 const en = {
+  printLang: 'Print in', thaiMissing: 'Some Thai fields are empty. Those parts print in English.', companyNameTh: 'Company name (Thai)', addressTh: 'Address (Thai)',
+  paymentTermsTh: 'Payment terms (Thai)', defaultPrintLang: 'Print language by default', defaultTermsTh: 'Standard terms and conditions (Thai)', quoteTitleTh: 'Title (Thai)',
+  deliveryTh: 'Delivery (Thai)', termsTh: 'Terms and conditions (Thai)', descThHint: 'Description in Thai',
   itemsTab: 'Items', usedByItems: 'Used by items', typeInUse: 'Catalog items use this cost type, so it cannot be removed.',
   typesHelp: 'Cost types group every cost line in the catalog and in quotations. Standard cost per unit fills in when someone picks the type. Saving needs two-step sign-in.',
   typesHelpRo: 'Cost types group every cost line in the catalog and in quotations. The BD head changes them.',
@@ -68,6 +71,9 @@ const en = {
 };
 type Dict = typeof en;
 const th: Dict = {
+  printLang: 'พิมพ์เป็นภาษา', thaiMissing: 'ข้อมูลภาษาไทยบางส่วนยังว่าง ส่วนนั้นจะพิมพ์เป็นภาษาอังกฤษ', companyNameTh: 'ชื่อบริษัท (ไทย)', addressTh: 'ที่อยู่ (ไทย)',
+  paymentTermsTh: 'เงื่อนไขการชำระเงิน (ไทย)', defaultPrintLang: 'ภาษาที่พิมพ์โดยปกติ', defaultTermsTh: 'ข้อกำหนดและเงื่อนไขมาตรฐาน (ไทย)', quoteTitleTh: 'ชื่อเรื่อง (ไทย)',
+  deliveryTh: 'การส่งมอบ (ไทย)', termsTh: 'ข้อกำหนดและเงื่อนไข (ไทย)', descThHint: 'รายการภาษาไทย',
   itemsTab: 'รายการ', usedByItems: 'รายการที่ใช้', typeInUse: 'มีรายการในแคตตาล็อกใช้ประเภทต้นทุนนี้ จึงลบไม่ได้',
   typesHelp: 'ประเภทต้นทุนใช้จัดกลุ่มรายการต้นทุนในแคตตาล็อกและใบเสนอราคา ต้นทุนมาตรฐานต่อหน่วยจะเติมให้เมื่อเลือกประเภทนั้น การบันทึกต้องยืนยันตัวตนสองขั้นตอน',
   typesHelpRo: 'ประเภทต้นทุนใช้จัดกลุ่มรายการต้นทุนในแคตตาล็อกและใบเสนอราคา หัวหน้าฝ่ายเป็นผู้แก้ไข',

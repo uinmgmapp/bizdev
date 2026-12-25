@@ -69,3 +69,5 @@ tr.r{cursor:pointer}
 .row.pad0 input{padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--panel);width:180px}
 .pick li input.qn{width:80px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;text-align:right}
 .pick{max-height:50vh;overflow:auto}
+@media print{.printdoc .pth{font-size:11px;color:#333}}
+.qlines td:nth-child(2) input+input{margin-bottom:4px}
