@@ -1,6 +1,9 @@
 import { lang } from './shared/i18n';
 
 const en = {
+  itemsTab: 'Items', usedByItems: 'Used by items', typeInUse: 'Catalog items use this cost type, so it cannot be removed.',
+  typesHelp: 'Cost types group every cost line in the catalog and in quotations. Standard cost per unit fills in when someone picks the type. Saving needs two-step sign-in.',
+  typesHelpRo: 'Cost types group every cost line in the catalog and in quotations. The BD head changes them.',
   catalog: 'Catalog', newItem: 'Add item', item: 'Item', itemName: 'Item name', kProduct: 'Product', kService: 'Service', allKinds2: 'Products and services',
   itemCost: 'Cost per unit', itemCostHelp: 'The initial cost. When the item has parts below, this is their total.', listPrice: 'List price', listPriceHelp: 'Optional. Filled in as the price when the item is picked.',
   supplier: 'Supplier', usedIn: 'In quotations', partsN: 'parts', inactiveItem: 'Not offered', activeItem: 'Still offered',
@@ -30,7 +33,7 @@ const en = {
   whatChange: 'What needs to change', markSent: 'Mark as sent', markAccepted: 'Customer accepted', markDeclined: 'Customer declined',
   acceptedHint: 'If the deal is done, mark the lead as won.', newVersion: 'New version', newVersionMade: 'New version made as a draft.', removeDraftAsk: 'Remove this draft?',
   quoteDate: 'Date', madeBy: 'Made by', approvedBy: 'Approved by', noApprovalNeeded: 'Within limits, no approval needed', hiddenOnQuote: 'Not shown on the quote', versions: 'Versions',
-  settingsHelp: 'These settings apply to new quotations. Saving needs two-step sign-in. Quotations already made keep the overhead and VAT they were made with.',
+  settingsHelp: 'Cost types are now under Catalog. These settings apply to new quotations. Saving needs two-step sign-in. Quotations already made keep the overhead and VAT they were made with.',
   marginsApproval: 'Margins and approval', overheadPct: 'Overhead (%)', overheadHelp: 'Added to cost before the margin is worked out.', targetMargin: 'Target margin (%)',
   targetHelp: 'Used to suggest a price from a cost.', approveBelow: 'Approval needed below margin (%)', approveBelowHelp: 'Quotations with a lower margin go to the BD head.',
   approveAbove: 'Approval needed above net price (THB)', approveAboveHelp: 'Quotations worth more go to the BD head.', vatPct: 'VAT (%)', validDays: 'Valid for (days)',
@@ -65,6 +68,9 @@ const en = {
 };
 type Dict = typeof en;
 const th: Dict = {
+  itemsTab: 'รายการ', usedByItems: 'รายการที่ใช้', typeInUse: 'มีรายการในแคตตาล็อกใช้ประเภทต้นทุนนี้ จึงลบไม่ได้',
+  typesHelp: 'ประเภทต้นทุนใช้จัดกลุ่มรายการต้นทุนในแคตตาล็อกและใบเสนอราคา ต้นทุนมาตรฐานต่อหน่วยจะเติมให้เมื่อเลือกประเภทนั้น การบันทึกต้องยืนยันตัวตนสองขั้นตอน',
+  typesHelpRo: 'ประเภทต้นทุนใช้จัดกลุ่มรายการต้นทุนในแคตตาล็อกและใบเสนอราคา หัวหน้าฝ่ายเป็นผู้แก้ไข',
   catalog: 'แคตตาล็อก', newItem: 'เพิ่มรายการ', item: 'รายการ', itemName: 'ชื่อรายการ', kProduct: 'สินค้า', kService: 'บริการ', allKinds2: 'สินค้าและบริการ',
   itemCost: 'ต้นทุนต่อหน่วย', itemCostHelp: 'ต้นทุนเริ่มต้น ถ้ามีส่วนประกอบด้านล่าง จะเป็นยอดรวมของส่วนประกอบ', listPrice: 'ราคาตั้ง', listPriceHelp: 'ไม่บังคับ ใช้เป็นราคาเมื่อเลือกรายการนี้',
   supplier: 'ผู้ขาย', usedIn: 'ในใบเสนอราคา', partsN: 'ส่วนประกอบ', inactiveItem: 'เลิกขายแล้ว', activeItem: 'ยังขายอยู่',
@@ -94,7 +100,7 @@ const th: Dict = {
   whatChange: 'สิ่งที่ต้องแก้ไข', markSent: 'บันทึกว่าส่งแล้ว', markAccepted: 'ลูกค้าตอบรับ', markDeclined: 'ลูกค้าปฏิเสธ',
   acceptedHint: 'ถ้าตกลงกันแล้ว บันทึกโอกาสการขายว่าได้งาน', newVersion: 'สร้างฉบับใหม่', newVersionMade: 'สร้างฉบับใหม่เป็นร่างแล้ว', removeDraftAsk: 'ลบร่างนี้หรือไม่',
   quoteDate: 'วันที่', madeBy: 'จัดทำโดย', approvedBy: 'อนุมัติโดย', noApprovalNeeded: 'อยู่ในเกณฑ์ ไม่ต้องอนุมัติ', hiddenOnQuote: 'ไม่แสดงในใบเสนอราคา', versions: 'ฉบับต่างๆ',
-  settingsHelp: 'การตั้งค่านี้ใช้กับใบเสนอราคาใหม่ การบันทึกต้องยืนยันตัวตนสองขั้นตอน ใบเสนอราคาที่ทำแล้วใช้ค่าโสหุ้ยและ VAT เดิม',
+  settingsHelp: 'ประเภทต้นทุนย้ายไปอยู่ที่แคตตาล็อกแล้ว การตั้งค่านี้ใช้กับใบเสนอราคาใหม่ การบันทึกต้องยืนยันตัวตนสองขั้นตอน ใบเสนอราคาที่ทำแล้วใช้ค่าโสหุ้ยและ VAT เดิม',
   marginsApproval: 'กำไรและการอนุมัติ', overheadPct: 'ค่าโสหุ้ย (%)', overheadHelp: 'บวกเข้ากับต้นทุนก่อนคำนวณกำไร', targetMargin: 'กำไรเป้าหมาย (%)',
   targetHelp: 'ใช้แนะนำราคาจากต้นทุน', approveBelow: 'ต้องอนุมัติเมื่อกำไรต่ำกว่า (%)', approveBelowHelp: 'ใบเสนอราคาที่กำไรต่ำกว่านี้ส่งให้หัวหน้าฝ่าย',
   approveAbove: 'ต้องอนุมัติเมื่อราคาสุทธิเกิน (บาท)', approveAboveHelp: 'ใบเสนอราคาที่มูลค่าสูงกว่านี้ส่งให้หัวหน้าฝ่าย', vatPct: 'ภาษีมูลค่าเพิ่ม (%)', validDays: 'ยืนราคา (วัน)',

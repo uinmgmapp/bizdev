@@ -730,20 +730,10 @@ function settingsView() {
     vat: n(s.vat_pct, 0.5), valid: n(s.valid_days), pay: h('input', { value: s.payment_terms }) as HTMLInputElement, terms: h('textarea', { rows: 4 }, s.terms) as HTMLTextAreaElement,
     co: h('input', { value: s.company_name }) as HTMLInputElement, addr: h('textarea', { rows: 2 }, s.company_address) as HTMLTextAreaElement,
     tax: h('input', { value: s.company_tax_no }) as HTMLInputElement, phone: h('input', { value: s.company_phone }) as HTMLInputElement };
-  const cats = s.categories.map((c) => ({ ...c }));
-  const tbody = h('tbody');
-  const draw = () => tbody.replaceChildren(...cats.map((c, i) => {
-    const inp = (k: 'en' | 'th' | 'unit') => { const x = h('input', { value: c[k] ?? '' }) as HTMLInputElement; x.addEventListener('input', () => { c[k] = x.value; }); return x; };
-    const rate = h('input', { type: 'number', min: 0, step: 100, value: c.rate ?? '' }) as HTMLInputElement; rate.addEventListener('input', () => { c.rate = rate.value ? num(rate.value) : undefined; });
-    return h('tr', null, h('td', null, inp('en')), h('td', null, inp('th')), h('td', null, inp('unit')), h('td', null, rate),
-      h('td', null, cats.length > 1 ? h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { cats.splice(i, 1); draw(); } }, '×') : null));
-  }));
-  draw();
   const save = async () => {
     if (!(await ensureMfa(root, render))) return;
-    const out = cats.map((c) => ({ ...c, key: c.key || (c.en || 'cat').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'cat' + Math.random().toString(36).slice(2, 6) }));
     try {
-      cfg = await rpc<Settings>('bd_settings_save', { p: { categories: out, overhead_pct: num(f.overhead.value), target_margin_pct: num(f.target.value),
+      cfg = await rpc<Settings>('bd_settings_save', { p: { categories: cfg.categories, overhead_pct: num(f.overhead.value), target_margin_pct: num(f.target.value),
         approve_below_margin_pct: num(f.below.value), approve_above_amount: num(f.above.value), vat_pct: num(f.vat.value), valid_days: num(f.valid.value),
         payment_terms: f.pay.value, terms: f.terms.value, company_name: f.co.value, company_address: f.addr.value, company_tax_no: f.tax.value, company_phone: f.phone.value } });
       toast(tx('saved')); render();
@@ -754,8 +744,6 @@ function settingsView() {
     card(tx('marginsApproval'), h('div', { class: 'fg' }, field(tx('overheadPct'), f.overhead, { help: tx('overheadHelp') }), field(tx('targetMargin'), f.target, { help: tx('targetHelp') }),
       field(tx('approveBelow'), f.below, { help: tx('approveBelowHelp') }), field(tx('approveAbove'), f.above, { help: tx('approveAboveHelp') }),
       field(tx('vatPct'), f.vat), field(tx('validDays'), f.valid))),
-    card(tx('costCategories'), [h('div', { class: 'tw' }, h('table', { class: 't' }, h('thead', null, h('tr', null, [tx('nameEn'), tx('nameTh'), tx('defaultUnit'), tx('standardCost'), ''].map((x) => h('th', null, x)))), tbody)),
-      h('div', { class: 'row pad' }, h('button', { type: 'button', class: 'btn sm', onclick: () => { cats.push({ key: '', en: '', th: '', unit: '' }); draw(); } }, '+ ' + tx('addCategory')))], { flush: true }),
     card(tx('printHeader'), [h('div', { class: 'fg' }, field(tx('companyName'), f.co), field(tx('taxNo'), f.tax), field(tx('phone'), f.phone), field(tx('paymentTerms'), f.pay)),
       field(tx('address'), f.addr, { full: true }), field(tx('defaultTerms'), f.terms, { full: true })]),
     h('div', { class: 'filters' }, h('button', { class: 'btn p', onclick: save }, t('save'))),
@@ -768,16 +756,20 @@ type Item = { id: string; code: string; kind: 'product' | 'service'; name: strin
 type Part = { id?: string; item_id?: string; sort?: number; category: string; description: string; qty: number; unit: string | null; unit_cost: number; supplier: string | null };
 let items: Item[] = [], parts: Part[] = [];
 let cq = '', cKind = '';
+let catTab: 'items' | 'types' = 'items';
 const canCatalog = () => ['salesadmin', 'head'].includes(role());
 const iname = (i: Item) => (lang === 'th' && i.name_th ? i.name_th : i.name);
 const partsOf = (id: string) => parts.filter((p) => p.item_id === id).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
 
 function catalogView() {
+  const strip = h('div', { class: 'ptabs' }, ([['items', tx('itemsTab'), items.length], ['types', tx('costCategories'), cfg.categories.length]] as [typeof catTab, string, number][])
+    .map(([k, l, n]) => h('button', { class: catTab === k ? 'on' : '', onclick: () => { catTab = k; render(); } }, l, h('span', { class: 'n' }, String(n)))));
+  if (catTab === 'types') return [strip, costTypesView()];
   const ql = cq.toLowerCase();
   const list = items.filter((i) => (!cKind || i.kind === cKind) && (!ql || [i.code, i.name, i.name_th ?? '', i.supplier ?? '', catName(i.category)].some((v) => v.toLowerCase().includes(ql))));
   const search = h('input', { type: 'search', placeholder: tx('searchCatalog'), value: cq });
   search.addEventListener('input', () => { cq = search.value; const pos = search.selectionStart; render(); const s2 = document.querySelector<HTMLInputElement>('.filters input'); s2?.focus(); s2?.setSelectionRange(pos, pos); });
-  return [
+  return [strip,
     h('div', { class: 'filters' }, search, h('select', { onchange: (e: Event) => { cKind = (e.target as HTMLSelectElement).value; render(); } },
       opt('', tx('allKinds2'), !cKind), opt('product', tx('kProduct'), cKind === 'product'), opt('service', tx('kService'), cKind === 'service'))),
     h('div', { class: 'banner info' }, tx('catalogHelp')),
@@ -835,6 +827,34 @@ function editItem(i?: Item) {
       close(); toast(tx('saved')); await refresh();
     } catch { /* shown */ }
   });
+}
+
+function costTypesView() {
+  const ro = role() !== 'head';
+  const cats = cfg.categories.map((c) => ({ ...c }));
+  const used = (k: string) => items.filter((i) => i.category === k).length + parts.filter((p) => p.category === k).length;
+  const tbody = h('tbody');
+  const draw = () => tbody.replaceChildren(...cats.map((c, i) => {
+    const inp = (k: 'en' | 'th' | 'unit') => { const x = h('input', { value: c[k] ?? '', disabled: ro || undefined }) as HTMLInputElement; x.addEventListener('input', () => { c[k] = x.value; }); return x; };
+    const rate = h('input', { type: 'number', min: 0, step: 100, value: c.rate ?? '', disabled: ro || undefined }) as HTMLInputElement;
+    rate.addEventListener('input', () => { c.rate = rate.value ? num(rate.value) : undefined; });
+    const n = c.key ? used(c.key) : 0;
+    return h('tr', null, h('td', null, inp('en')), h('td', null, inp('th')), h('td', null, inp('unit')), h('td', null, rate), h('td', { class: 'sm' }, String(n)),
+      h('td', null, ro || cats.length < 2 ? null : h('button', { type: 'button', class: 'btn sm ghost', title: n ? tx('typeInUse') : tx('remove'), disabled: n > 0 || undefined,
+        onclick: () => { cats.splice(i, 1); draw(); } }, '×')));
+  }));
+  draw();
+  const save = async () => {
+    if (!(await ensureMfa(root, render))) return;
+    const out = cats.map((c) => ({ ...c, key: c.key || (c.en || 'cat').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'cat' + Math.random().toString(36).slice(2, 6) }));
+    try { cfg = await rpc<Settings>('bd_settings_save', { p: { ...cfg, categories: out } }); toast(tx('saved')); render(); } catch { /* shown */ }
+  };
+  return [
+    h('div', { class: 'banner info' }, ro ? tx('typesHelpRo') : tx('typesHelp')),
+    card(null, [h('div', { class: 'tw' }, h('table', { class: 't qlines' }, h('thead', null, h('tr', null, [tx('nameEn'), tx('nameTh'), tx('defaultUnit'), tx('standardCost'), tx('usedByItems'), ''].map((x) => h('th', null, x)))), tbody)),
+      ro ? null : h('div', { class: 'row pad' }, h('button', { type: 'button', class: 'btn sm', onclick: () => { cats.push({ key: '', en: '', th: '', unit: '' }); draw(); } }, '+ ' + tx('addCategory')),
+        h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn p', onclick: save }, t('save')))] as Node[], { flush: true }),
+  ];
 }
 
 /** Pick catalog items for a quotation. An item with parts becomes one line per part, grouped under the item's name. */
