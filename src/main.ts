@@ -2,7 +2,7 @@ import './shared/fonts';
 import './shared/styles.css';
 import './app.css';
 import { sb, whoami, errText, type Whoami } from './shared/supabase';
-import { requireSession, signOut, notice } from './shared/auth';
+import { requireSession, signOut, notice, ensureMfa } from './shared/auth';
 import { h, mount, toast, fmtDate, fmtDateTime } from './shared/ui';
 import { t, lang } from './shared/i18n';
 import { shell, card, field, sheet } from './shared/shell';
@@ -23,7 +23,7 @@ type Act = { id: string; customer_id: string; customer_name: string; lead_id: st
 type Person = { id: string; full_name: string; role: string | null; supervisor_id: string | null; unit: string | null };
 type Stage = 'new' | 'contacted' | 'qualified' | 'proposal' | 'negotiation' | 'won' | 'lost';
 
-const TABS = ['dashboard', 'work', 'leads', 'customers', 'activities'] as const;
+const TABS = ['dashboard', 'work', 'leads', 'quotes', 'customers', 'activities', 'settings'] as const;
 const SIDE: readonly string[] = ['dashboard', 'work'];
 type Tab = typeof TABS[number];
 const OPEN: Stage[] = ['new', 'contacted', 'qualified', 'proposal', 'negotiation'];
@@ -50,7 +50,7 @@ const cname = (c: Cust) => (lang === 'th' && c.name_th ? c.name_th : c.name);
 const isTeam = (owner: string | null) => owner === myId() || people.some((p) => p.id === owner && p.supervisor_id === myId());
 const canEdit = (owner: string | null) => seesAll() || owner === null || isTeam(owner);
 const stagePill = (s: Stage) => h('span', { class: `pill ${s === 'won' ? 'grn' : s === 'lost' ? 'red' : s === 'new' ? '' : 'amb'}` }, tx(('s_' + s) as TKey));
-const goTab = (k: Tab) => { tab = k; custOpen = null; history.replaceState(null, '', '#' + k); render(); };
+const goTab = (k: Tab) => { tab = k; custOpen = null; quoteOpen = null; qEdit = null; history.replaceState(null, '', '#' + k); render(); };
 const kpi = (v: string | number, l: string, tone = '', go?: () => void) =>
   h(go ? 'button' : 'div', { class: `kpi ${tone}`, onclick: go }, h('div', { class: 'v' }, v), h('div', { class: 'l' }, l));
 const srcLabel = (s: string | null) => (s ? (SOURCES.includes(s) ? tx(('src_' + s) as TKey) : s) : '—');
@@ -58,7 +58,7 @@ const srcLabel = (s: string | null) => (s ? (SOURCES.includes(s) ? tx(('src_' + 
 /** Follow-ups that wait on me: my open leads with a next step due within a week, and my activities' next steps. */
 const myFollowUps = () => leads.filter((l) => OPEN.includes(l.stage) && l.owner_id === myId() && l.next_on && l.next_on <= addDays(7))
   .sort((a, b) => a.next_on!.localeCompare(b.next_on!));
-const dueCount = () => myFollowUps().filter((l) => l.next_on! <= today()).length;
+const dueCount = () => myFollowUps().filter((l) => l.next_on! <= today()).length + quoteForMe().length;
 function addDays(n: number) { return new Date(Date.now() + 7 * 3600e3 + n * 864e5).toISOString().slice(0, 10); }
 
 async function rpc<T = unknown>(fn: string, args: Record<string, unknown>): Promise<T> {
@@ -72,20 +72,26 @@ async function start() {
   try { me = await whoami(); } catch (e) { notice(root, tx('title'), errText(e)); return; }
   if (!me.employee) { notice(root, tx('title'), t('notLinked'), h('button', { class: 'go', onclick: signOut }, t('signOut'))); return; }
   if (!role()) { notice(root, tx('title'), tx('noAccess'), h('a', { class: 'go', href: '../' }, '← ' + t('appName'))); return; }
-  if (role() === 'implementation' && (tab === 'leads' || tab === 'work')) tab = 'customers';
+  if (role() === 'implementation' && ['leads', 'work', 'quotes', 'settings'].includes(tab)) tab = 'customers';
+  if (tab === 'settings' && role() !== 'head') tab = 'dashboard';
   await loadAll();
   render();
 }
 
 async function loadAll() {
-  const [c, x, l, a, p] = await Promise.all([
+  const [c, x, l, a, p, qq, ql, st] = await Promise.all([
     sb.from('bd_customers').select('*').order('name').limit(5000),
     sb.from('bd_contacts').select('*').order('full_name').limit(10000),
     sb.from('bd_leads').select('*').order('created_at', { ascending: false }).limit(5000),
     sb.from('bd_activities').select('*').order('happened_at', { ascending: false }).limit(2000),
     sb.rpc('bd_people'),
+    sb.from('bd_quotes').select('*').order('created_at', { ascending: false }).limit(2000),
+    sb.from('bd_quote_lines').select('*').limit(20000),
+    sb.rpc('bd_settings'),
   ]);
-  for (const r of [c, x, l, a, p]) if (r.error) throw r.error;
+  for (const r of [c, x, l, a, p, qq, ql, st]) if (r.error) throw r.error;
+  quotes = qq.data as Quote[]; qlines = ql.data as QLine[]; cfg = st.data as Settings;
+  if (quoteOpen) quoteOpen = quotes.find((v) => v.id === quoteOpen!.id) ?? null;
   custs = c.data as Cust[]; contacts = x.data as Contact[]; acts = a.data as Act[]; people = p.data as Person[];
   leads = (l.data as Lead[]).map((v) => ({ ...v, value: v.value == null ? null : Number(v.value) }));
   if (custOpen) custOpen = custs.find((v) => v.id === custOpen!.id) ?? null;
@@ -93,18 +99,19 @@ async function loadAll() {
 async function refresh() { await loadAll(); render(); }
 
 function render() {
-  const tabs = TABS.filter((k) => !SIDE.includes(k) && (k !== 'leads' || role() !== 'implementation'));
+  const tabs = TABS.filter((k) => !SIDE.includes(k) && (!['leads', 'quotes'].includes(k) || role() !== 'implementation') && (k !== 'settings' || role() === 'head'));
   const view = shell({
     root, active: tab === 'dashboard' ? 'dash' : tab === 'work' ? 'work' : 'bd', brand: tx('title'),
     groups: navGroups(me, '../', { dash: { href: undefined, onclick: () => goTab('dashboard') }, work: { href: undefined, onclick: () => goTab('work'), count: dueCount() || undefined } }),
-    title: custOpen ? `${custOpen.code} · ${cname(custOpen)}` : tx(tab), crumb: tx('title'), user: me.employee?.email ?? '', onLang: render, tab,
-    acts: canSell() ? [tab === 'customers' && !custOpen ? h('button', { class: 'btn p', onclick: () => editCustomer() }, '+ ' + tx('newCustomer'))
+    title: qEdit ? tx('editQuote') : quoteOpen ? `${qLabel(quoteOpen)} · ${quoteOpen.title}` : custOpen ? `${custOpen.code} · ${cname(custOpen)}` : tx(tab), crumb: tx('title'), user: me.employee?.email ?? '', onLang: render, tab,
+    acts: tab === 'settings' || qEdit || quoteOpen ? [] : canSell() ? [tab === 'quotes' ? h('button', { class: 'btn p', onclick: () => newQuote() }, '+ ' + tx('newQuote'))
+      : tab === 'customers' && !custOpen ? h('button', { class: 'btn p', onclick: () => editCustomer() }, '+ ' + tx('newCustomer'))
       : tab === 'activities' ? h('button', { class: 'btn p', onclick: () => logActivity() }, '+ ' + tx('logActivity'))
       : h('button', { class: 'btn p', onclick: () => editLead() }, '+ ' + tx('newLead'))]
       : [h('button', { class: 'btn p', onclick: () => logActivity() }, '+ ' + tx('logActivity'))],
     tabs: tabs.map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
   });
-  mount(view, custOpen ? customerView(custOpen) : tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'leads' ? leadsView()
+  mount(view, qEdit ? quoteEditor() : quoteOpen ? quoteView(quoteOpen) : tab === 'quotes' ? quotesView() : tab === 'settings' ? settingsView() : custOpen ? customerView(custOpen) : tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'leads' ? leadsView()
     : tab === 'customers' ? customersView() : activitiesView());
 }
 
@@ -150,8 +157,10 @@ function dashboardView() {
 function workView() {
   const fu = myFollowUps();
   const stale = leads.filter((l) => OPEN.includes(l.stage) && l.owner_id === myId() && !l.next_on);
-  if (!fu.length && !stale.length) return h('div', { class: 'empty' }, tx('allClear'));
+  const qa = quoteForMe();
+  if (!fu.length && !stale.length && !qa.length) return h('div', { class: 'empty' }, tx('allClear'));
   return [
+    qa.length ? card(`${tx('quotesForYou')} (${qa.length})`, quoteList(qa), { flush: true }) : null,
     fu.length ? card(`${tx('followUps')} (${fu.length})`, leadList(fu, true), { flush: true }) : null,
     stale.length ? card(`${tx('noNext')} (${stale.length})`, leadList(stale), { flush: true }) : null,
   ];
@@ -214,6 +223,7 @@ function showLead(l: Lead) {
   const mine = canEdit(l.owner_id) && canSell();
   const row = (label: string, v: Node | string | null) => (v ? h('div', { class: 'fl' }, h('label', null, label), h('div', null, v)) : null);
   const la = acts.filter((a) => a.lead_id === l.id);
+  const lq = quotes.filter((q) => q.lead_id === l.id && q.status !== 'superseded');
   const idx = OPEN.indexOf(l.stage);
   const { close } = sheet(`${l.ref} · ${l.title}`, [
     h('div', { class: 'stages' }, [...OPEN, 'won' as Stage].map((s, i) => h('button', { type: 'button', class: `st ${s === l.stage ? 'on' : i < idx || l.stage === 'won' ? 'done' : ''}`,
@@ -229,9 +239,13 @@ function showLead(l: Lead) {
       row(tx('owner'), l.owner_name), row(tx('next'), l.next_on ? `${d(l.next_on)}${l.next_action ? ': ' + l.next_action : ''}` : null),
       l.products ? h('div', { class: 'fl full' }, h('label', null, tx('products')), h('div', { class: 'pre' }, l.products)) : null,
       l.notes ? h('div', { class: 'fl full' }, h('label', null, tx('notes')), h('div', { class: 'pre' }, l.notes)) : null),
+    h('div', { class: 'dsec' }, `${tx('quotes')} (${lq.length})`),
+    lq.length ? h('ul', { class: 'list' }, lq.map((q) => h('li', { class: 'r', onclick: () => { close(); tab = 'quotes'; custOpen = null; quoteOpen = q; render(); } },
+      h('div', { class: 'grow' }, h('span', { class: 'ref' }, qLabel(q)), ' ', q.title, h('div', { class: 'xs mut' }, `${money(num(q.net_price))} · ${tx('margin')} ${pct(q.margin_pct)}`)), qPill(q)))) : h('div', { class: 'empty' }, tx('noQuotes')),
     h('div', { class: 'dsec' }, `${tx('activities')} (${la.length})`),
     actList(la),
   ] as Node[], [
+    mine && OPEN.includes(l.stage) ? h('button', { type: 'button', class: 'btn', onclick: () => { close(); newQuote(l.id); } }, '+ ' + tx('newQuote')) : null,
     mine && OPEN.includes(l.stage) ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { close(); markLost(l); } }, tx('markLost')) : null,
     mine ? h('button', { type: 'button', class: 'btn', onclick: () => { close(); editLead(l); } }, t('edit')) : null,
     h('button', { type: 'button', class: 'btn p', onclick: () => { close(); logActivity({ lead: l }); } }, tx('logActivity')),
@@ -446,6 +460,276 @@ function logActivity(o: { lead?: Lead; customerId?: string; act?: Act } = {}) {
       close(); toast(tx('saved')); await refresh();
     } catch { /* shown */ }
   });
+}
+
+// ---------- quotations ----------
+type Cat = { key: string; en: string; th?: string; unit?: string; rate?: number };
+type Settings = { categories: Cat[]; overhead_pct: number; target_margin_pct: number; approve_below_margin_pct: number; approve_above_amount: number; vat_pct: number;
+  valid_days: number; payment_terms: string; terms: string; company_name: string; company_address: string; company_tax_no: string; company_phone: string };
+type Quote = { id: string; ref: string; version: number; lead_id: string; lead_ref: string; lead_title: string; customer_id: string; customer_code: string; customer_name: string;
+  customer_address: string | null; customer_company_no: string | null; contact_id: string | null; contact_name: string | null; contact_position: string | null;
+  contact_email: string | null; contact_phone: string | null; owner_id: string | null; owner_name: string | null; title: string;
+  status: 'draft' | 'approval' | 'approved' | 'rejected' | 'sent' | 'accepted' | 'declined' | 'superseded'; quote_date: string; valid_until: string | null;
+  payment_terms: string | null; delivery: string | null; terms: string | null; notes: string | null; discount: number; overhead_pct: number; vat_pct: number;
+  cost_total: number; price_total: number; margin_pct: number | null; needs_approval: boolean; approval_why: string | null; created_by: string; created_by_name: string;
+  submitted_at: string | null; approved_by: string | null; approved_by_name: string | null; approved_at: string | null; approval_note: string | null; sent_at: string | null;
+  decided_at: string | null; decision_note: string | null; net_price: number; vat_amount: number; grand_total: number; created_at: string };
+type QLine = { id?: string; quote_id?: string; sort?: number; category: string; description: string; qty: number; unit: string | null; unit_cost: number; unit_price: number;
+  supplier: string | null; show_on_quote: boolean };
+let quotes: Quote[] = [], qlines: QLine[] = [];
+let cfg: Settings;
+let quoteOpen: Quote | null = null;
+let qEdit: { q?: Quote; leadId: string; lines: QLine[] } | null = null;
+let qTab: 'draft' | 'approval' | 'out' | 'closed' = 'draft';
+
+const num = (v: unknown) => Number(v ?? 0);
+const catName = (k: string) => { const c = cfg.categories.find((x) => x.key === k); return c ? (lang === 'th' && c.th ? c.th : c.en) : k; };
+const qLabel = (q: Quote) => `${q.ref}${q.version > 1 ? ' v' + q.version : ''}`;
+const qPill = (q: Quote) => h('span', { class: `pill ${['approved', 'sent', 'accepted'].includes(q.status) ? 'grn' : ['rejected', 'declined'].includes(q.status) ? 'red' : q.status === 'approval' ? 'amb' : ''}` }, tx(('q_' + q.status) as TKey));
+const canApproveQ = (q: Quote) => q.status === 'approval' && role() === 'head' && q.created_by !== myId();
+const canEditQ = (q: Quote) => canSell() && (q.created_by === myId() || canEdit(q.owner_id));
+const quoteForMe = () => quotes.filter((q) => canApproveQ(q) || (q.status === 'rejected' && q.created_by === myId()));
+const pct = (n: number | null) => (n == null ? '—' : `${Number(n).toFixed(1)}%`);
+
+function linesFor(id: string) { return qlines.filter((l) => l.quote_id === id).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0)); }
+
+function quoteList(list: Quote[]) {
+  if (!list.length) return h('div', { class: 'empty' }, tx('nothing'));
+  return h('ul', { class: 'list' }, list.map((q) => h('li', { class: 'r', onclick: () => { quoteOpen = q; qEdit = null; render(); } },
+    h('div', { class: 'grow' },
+      h('div', null, h('span', { class: 'ref' }, qLabel(q)), ' ', h('b', null, q.title), ` · ${q.customer_name}`),
+      h('div', { class: 'xs mut' }, [money(num(q.net_price)), `${tx('margin')} ${pct(q.margin_pct)}`, q.owner_name, d(q.quote_date),
+        q.status === 'approval' && q.approval_why ? q.approval_why : null].filter(Boolean).join(' · '))),
+    qPill(q))));
+}
+
+function quotesView() {
+  const live = quotes.filter((q) => q.status !== 'superseded');
+  const groups: Record<typeof qTab, Quote[]> = {
+    draft: live.filter((q) => q.status === 'draft' || q.status === 'rejected'),
+    approval: live.filter((q) => q.status === 'approval'),
+    out: live.filter((q) => q.status === 'approved' || q.status === 'sent'),
+    closed: live.filter((q) => q.status === 'accepted' || q.status === 'declined'),
+  };
+  const tabs: [typeof qTab, string][] = [['draft', tx('qDrafts')], ['approval', tx('qWaiting')], ['out', tx('qOut')], ['closed', tx('qClosed')]];
+  return [h('div', { class: 'ptabs' }, tabs.map(([k, l]) => h('button', { class: qTab === k ? 'on' : '', onclick: () => { qTab = k; render(); } }, l, h('span', { class: 'n' }, String(groups[k].length))))),
+    qTab === 'draft' ? h('div', { class: 'banner info' }, tx('quoteHelp')
+      .replace('{m}', String(cfg.approve_below_margin_pct)).replace('{a}', money(cfg.approve_above_amount))) : null,
+    card(null, quoteList(groups[qTab]), { flush: true })];
+}
+
+function newQuote(leadId?: string) {
+  const open = leads.filter((l) => OPEN.includes(l.stage) && canEdit(l.owner_id));
+  if (!open.length) { toast(tx('needLead'), 'err'); return; }
+  const go = (id: string) => { qEdit = { leadId: id, lines: [{ category: cfg.categories[0].key, description: '', qty: 1, unit: cfg.categories[0].unit ?? null, unit_cost: 0, unit_price: 0, supplier: null, show_on_quote: true }] };
+    quoteOpen = null; tab = 'quotes'; custOpen = null; history.replaceState(null, '', '#quotes'); render(); };
+  if (leadId) { go(leadId); return; }
+  const sel = h('select', null, open.map((l) => opt(l.id, `${l.ref} · ${l.title} · ${l.customer_name}`))) as HTMLSelectElement;
+  const { close } = sheet(tx('newQuote'), [field(tx('lead'), sel, { full: true, help: tx('quoteLeadHelp') })], [h('button', { type: 'submit', class: 'btn p' }, tx('next'))],
+    () => { close(); go(sel.value); });
+}
+
+/** Selling price that gives the target margin after overhead. */
+function priceFor(cost: number) { const m = cfg.target_margin_pct / 100; return Math.round(cost * (1 + cfg.overhead_pct / 100) / (1 - m)); }
+
+function quoteEditor() {
+  const e = qEdit!;
+  const lead = leads.find((l) => l.id === e.leadId);
+  const q = e.q;
+  const title = h('input', { required: true, value: q?.title ?? lead?.title ?? '' }) as HTMLInputElement;
+  const custId = q?.customer_id ?? lead?.customer_id;
+  const contact = h('select', null, opt('', '—', true), contacts.filter((x) => x.customer_id === custId && x.active).map((x) => opt(x.id, x.full_name, x.id === (q?.contact_id ?? lead?.contact_id)))) as HTMLSelectElement;
+  const valid = h('input', { type: 'date', value: q?.valid_until ?? addDays(cfg.valid_days) }) as HTMLInputElement;
+  const pay = h('input', { value: q?.payment_terms ?? cfg.payment_terms }) as HTMLInputElement;
+  const delivery = h('input', { value: q?.delivery ?? '', placeholder: tx('deliveryHint') }) as HTMLInputElement;
+  const discount = h('input', { type: 'number', min: 0, step: 100, value: q?.discount ?? 0 }) as HTMLInputElement;
+  const terms = h('textarea', { rows: 3 }, q?.terms ?? cfg.terms) as HTMLTextAreaElement;
+  const notes = h('textarea', { rows: 2, placeholder: tx('internalNotes') }, q?.notes ?? '') as HTMLTextAreaElement;
+  const overhead = q?.overhead_pct ?? cfg.overhead_pct, vat = q?.vat_pct ?? cfg.vat_pct;
+  const body = h('tbody');
+  const totals = h('div', { class: 'qtot' });
+  const recalc = () => {
+    const cost = e.lines.reduce((s, l) => s + l.qty * l.unit_cost, 0), price = e.lines.reduce((s, l) => s + l.qty * l.unit_price, 0);
+    const net = price - num(discount.value), full = cost * (1 + overhead / 100), m = net > 0 ? (net - full) / net * 100 : null;
+    const why = [m == null || m < cfg.approve_below_margin_pct ? tx('whyMargin').replace('{m}', String(cfg.approve_below_margin_pct)) : null,
+      net > cfg.approve_above_amount ? tx('whyAmount').replace('{a}', money(cfg.approve_above_amount)) : null].filter(Boolean);
+    const r = (l: string, v: string, cls = '') => h('div', { class: 'tr ' + cls }, h('span', null, l), h('b', null, v));
+    totals.replaceChildren(r(tx('costTotal'), money(cost)), r(`${tx('overhead')} ${overhead}%`, money(cost * overhead / 100)), r(tx('fullCost'), money(full), 'sep'),
+      r(tx('priceTotal'), money(price)), r(tx('discount'), '−' + money(num(discount.value))), r(tx('netPrice'), money(net), 'sep'),
+      r(tx('margin'), pct(m), m != null && m >= cfg.target_margin_pct ? 'ok' : 'warn'), r(`VAT ${vat}%`, money(net * vat / 100)), r(tx('grandTotal'), money(net * (1 + vat / 100)), 'sep'),
+      why.length ? h('div', { class: 'banner warn' }, `${tx('needsApproval')}: ${why.join(', ')}`) : h('div', { class: 'banner info' }, tx('noApproval')));
+  };
+  const drawLines = () => {
+    body.replaceChildren(...e.lines.map((l, i) => {
+      const cat = h('select', { onchange: (ev: Event) => { l.category = (ev.target as HTMLSelectElement).value; const c = cfg.categories.find((x) => x.key === l.category);
+        if (c?.unit && !l.unit) l.unit = c.unit; if (c?.rate && !l.unit_cost) { l.unit_cost = c.rate; l.unit_price = priceFor(c.rate); } drawLines(); } },
+        cfg.categories.map((c) => opt(c.key, lang === 'th' && c.th ? c.th : c.en, c.key === l.category)));
+      const inp = (k: 'description' | 'unit' | 'supplier', ph = '') => { const x = h('input', { value: (l[k] as string | null) ?? '', placeholder: ph }) as HTMLInputElement;
+        x.addEventListener('input', () => { (l as Record<string, unknown>)[k] = x.value; }); return x; };
+      const n = (k: 'qty' | 'unit_cost' | 'unit_price') => { const x = h('input', { type: 'number', min: 0, step: 'any', value: l[k], class: 'qn' }) as HTMLInputElement;
+        x.addEventListener('input', () => { l[k] = num(x.value); if (k === 'unit_cost' && !x.dataset.touchedPrice) { const pr = body.querySelectorAll<HTMLInputElement>('tr')[i]?.querySelector<HTMLInputElement>('.up');
+          if (pr && !pr.dataset.touched) { l.unit_price = priceFor(l.unit_cost); pr.value = String(l.unit_price); } }
+          if (k === 'unit_price') x.dataset.touched = '1'; lineTot.textContent = money(l.qty * l.unit_price); lineM.textContent = lm(); recalc(); });
+        if (k === 'unit_price') { x.classList.add('up'); if (l.unit_price) x.dataset.touched = '1'; }
+        return x; };
+      const lm = () => (l.unit_price > 0 ? pct((l.unit_price - l.unit_cost * (1 + overhead / 100)) / l.unit_price * 100) : '—');
+      const lineTot = h('span', null, money(l.qty * l.unit_price)), lineM = h('span', { class: 'xs mut' }, lm());
+      const show = h('input', { type: 'checkbox', checked: l.show_on_quote, title: tx('showOnQuote') }) as HTMLInputElement;
+      show.addEventListener('change', () => { l.show_on_quote = show.checked; });
+      return h('tr', null, h('td', null, cat), h('td', null, inp('description', tx('descHint')), inp('supplier', tx('supplierHint'))), h('td', null, n('qty')), h('td', null, inp('unit')),
+        h('td', null, n('unit_cost')), h('td', null, n('unit_price')), h('td', { class: 'num' }, lineTot, h('br'), lineM), h('td', null, show),
+        h('td', null, h('button', { type: 'button', class: 'btn sm ghost', title: tx('removeLine'), onclick: () => { e.lines.splice(i, 1); drawLines(); } }, '×')));
+    }));
+    recalc();
+  };
+  discount.addEventListener('input', recalc);
+  drawLines();
+  const save = async (submit: boolean) => {
+    if (!title.value.trim()) { toast(tx('needTitle'), 'err'); return; }
+    try {
+      const r = await rpc<Quote>('bd_quote_save', { p: { id: q?.id ?? '', lead_id: e.leadId, title: title.value, contact_id: contact.value, valid_until: valid.value,
+        payment_terms: pay.value, delivery: delivery.value, discount: discount.value, terms: terms.value, notes: notes.value,
+        lines: e.lines.map((l) => ({ ...l, unit: l.unit ?? '', supplier: l.supplier ?? '' })) } });
+      let s = r;
+      if (submit) s = await rpc<Quote>('bd_quote_submit', { p_id: r.id });
+      toast(submit ? (s.status === 'approval' ? tx('sentForApproval') : tx('approvedAuto')) : tx('saved'));
+      qEdit = null; await loadAll(); quoteOpen = quotes.find((x) => x.id === r.id) ?? null; render();
+    } catch { /* shown */ }
+  };
+  return [
+    h('div', { class: 'filters' }, h('button', { class: 'btn', onclick: () => { qEdit = null; render(); } }, '← ' + tx('cancel')),
+      h('span', { class: 'grow' }), h('button', { class: 'btn', onclick: () => save(false) }, tx('saveDraft')), h('button', { class: 'btn p', onclick: () => save(true) }, tx('submitQuote'))),
+    card(`${q ? qLabel(q) : tx('newQuote')} · ${lead?.customer_name ?? ''}`, h('div', { class: 'fg' }, field(tx('quoteTitle'), title, { full: true }), field(tx('contact'), contact),
+      field(tx('validUntil'), valid), field(tx('paymentTerms'), pay), field(tx('delivery'), delivery))),
+    card(tx('costLines'), [h('div', { class: 'tw' }, h('table', { class: 't qlines' },
+      h('thead', null, h('tr', null, [tx('category'), tx('description'), tx('qty'), tx('unit'), tx('unitCost'), tx('unitPrice'), tx('amount'), tx('onQuote'), ''].map((x) => h('th', null, x)))), body)),
+      h('div', { class: 'row pad' }, h('button', { type: 'button', class: 'btn sm', onclick: () => { const c = cfg.categories[0];
+        e.lines.push({ category: c.key, description: '', qty: 1, unit: c.unit ?? null, unit_cost: 0, unit_price: 0, supplier: null, show_on_quote: true }); drawLines(); } }, '+ ' + tx('addLine')),
+        h('span', { class: 'xs mut' }, tx('priceHelp').replace('{m}', String(cfg.target_margin_pct))))], { flush: true }),
+    h('div', { class: 'grid2' }, card(tx('termsNotes'), [field(tx('discount'), discount), field(tx('terms'), terms, { full: true }), field(tx('notes'), notes, { full: true })]), card(tx('totals'), totals)),
+  ];
+}
+
+function quoteView(q: Quote) {
+  const ls = linesFor(q.id);
+  const versions = quotes.filter((x) => x.ref === q.ref).sort((a, b) => b.version - a.version);
+  const act = async (fn: string, args: Record<string, unknown>, msg: string) => {
+    try { const r = await rpc<Quote>(fn, args); toast(msg); await loadAll(); quoteOpen = quotes.find((x) => x.id === (r?.id ?? q.id)) ?? null; render(); } catch { /* shown */ }
+  };
+  const decide = (ok: boolean) => {
+    const note = h('textarea', { rows: 2, required: !ok || undefined });
+    const { close } = sheet(`${ok ? tx('approve') : tx('sendBack')} · ${qLabel(q)}`, [h('div', { class: 'sm' }, `${q.title} · ${money(num(q.net_price))} · ${tx('margin')} ${pct(q.margin_pct)}`),
+      field(ok ? tx('note') : tx('whatChange'), note, { full: true })], [h('button', { type: 'submit', class: 'btn p' }, ok ? tx('approve') : tx('sendBack'))], async () => {
+      if (!(await ensureMfa(root, render))) return; close(); await act('bd_quote_decide', { p_id: q.id, p_approve: ok, p_note: note.value.trim() || null }, tx('saved'));
+    });
+  };
+  const result = (status: 'accepted' | 'declined') => {
+    const note = h('textarea', { rows: 2 });
+    const { close } = sheet(`${tx(status === 'accepted' ? 'markAccepted' : 'markDeclined')} · ${qLabel(q)}`, [field(tx('note'), note, { full: true })],
+      [h('button', { type: 'submit', class: 'btn p' }, tx(status === 'accepted' ? 'markAccepted' : 'markDeclined'))], async () => {
+        close(); await act('bd_quote_mark', { p_id: q.id, p_status: status, p_note: note.value.trim() || null }, tx('saved'));
+        if (status === 'accepted') toast(tx('acceptedHint'));
+      });
+  };
+  const edit = canEditQ(q);
+  return [
+    h('div', { class: 'filters' }, h('button', { class: 'btn', onclick: () => { quoteOpen = null; render(); } }, '← ' + tx('quotes')),
+      h('button', { class: 'btn', onclick: () => printQuote(q, ls) }, tx('print')),
+      edit && (q.status === 'draft' || q.status === 'rejected') ? [h('button', { class: 'btn', onclick: () => { qEdit = { q, leadId: q.lead_id, lines: ls.map((l) => ({ ...l, qty: num(l.qty), unit_cost: num(l.unit_cost), unit_price: num(l.unit_price) })) }; render(); } }, t('edit')),
+        h('button', { class: 'btn p', onclick: () => act('bd_quote_submit', { p_id: q.id }, tx('sentForApproval')) }, tx('submitQuote'))] : null,
+      edit && q.status === 'draft' ? h('button', { class: 'btn ghost', onclick: () => { if (confirm(tx('removeDraftAsk'))) void act('bd_quote_delete', { p_id: q.id }, tx('saved')).then(() => { quoteOpen = null; render(); }); } }, tx('remove')) : null,
+      canApproveQ(q) ? [h('button', { class: 'btn', onclick: () => decide(false) }, tx('sendBack')), h('button', { class: 'btn p', onclick: () => decide(true) }, tx('approve'))] : null,
+      edit && q.status === 'approved' ? h('button', { class: 'btn p', onclick: () => act('bd_quote_mark', { p_id: q.id, p_status: 'sent' }, tx('saved')) }, tx('markSent')) : null,
+      edit && q.status === 'sent' ? [h('button', { class: 'btn', onclick: () => result('declined') }, tx('markDeclined')), h('button', { class: 'btn p', onclick: () => result('accepted') }, tx('markAccepted'))] : null,
+      edit && ['approved', 'sent', 'rejected', 'declined', 'approval'].includes(q.status) && versions[0].id === q.id ? h('button', { class: 'btn', onclick: () => act('bd_quote_revise', { p_id: q.id }, tx('newVersionMade')) }, tx('newVersion')) : null),
+    h('div', { class: 'kpis' }, kpi(money(num(q.net_price)), tx('netPrice')), kpi(money(num(q.cost_total) * (1 + num(q.overhead_pct) / 100)), tx('fullCost')),
+      kpi(pct(q.margin_pct), tx('margin'), q.margin_pct != null && q.margin_pct < cfg.approve_below_margin_pct ? 'red' : ''), kpi(money(num(q.grand_total)), tx('grandTotal'))),
+    h('div', { class: 'row' }, qPill(q), q.approval_why && q.status === 'approval' ? h('span', { class: 'sm' }, `${tx('needsApproval')}: ${q.approval_why}`) : null),
+    q.approval_note && q.approved_by_name ? h('div', { class: `banner ${q.status === 'rejected' ? 'warn' : 'info'}` }, `${q.approved_by_name}: ${q.approval_note}`) : null,
+    q.decision_note ? h('div', { class: 'banner info' }, q.decision_note) : null,
+    card(`${q.title} · ${q.customer_name}`, h('dl', { class: 'dl' },
+      [[tx('lead'), `${q.lead_ref} · ${q.lead_title}`], [tx('contact'), q.contact_name], [tx('owner'), q.owner_name], [tx('quoteDate'), d(q.quote_date)], [tx('validUntil'), d(q.valid_until)],
+        [tx('paymentTerms'), q.payment_terms], [tx('delivery'), q.delivery], [tx('madeBy'), `${q.created_by_name} · ${fmtDateTime(q.created_at, lang)}`],
+        [tx('approvedBy'), q.approved_by_name && q.status !== 'rejected' ? `${q.approved_by_name} · ${fmtDateTime(q.approved_at!, lang)}` : q.approved_at ? tx('noApprovalNeeded') : null],
+        [tx('notes'), q.notes]].filter(([, v]) => v).flatMap(([k, v]) => [h('dt', null, k as string), h('dd', null, v as string)]))),
+    card(tx('costLines'), h('div', { class: 'tw' }, h('table', { class: 't' },
+      h('thead', null, h('tr', null, [tx('category'), tx('description'), tx('qty'), tx('unitCost'), tx('unitPrice'), tx('amount'), tx('margin')].map((x) => h('th', null, x)))),
+      h('tbody', null, ls.map((l) => h('tr', null, h('td', { class: 'sm' }, catName(l.category)),
+        h('td', null, l.description, l.supplier ? h('div', { class: 'xs mut' }, l.supplier) : null, !l.show_on_quote ? h('div', { class: 'xs mut' }, tx('hiddenOnQuote')) : null),
+        h('td', { class: 'sm' }, `${num(l.qty)} ${l.unit ?? ''}`), h('td', { class: 'sm num' }, money(num(l.unit_cost))), h('td', { class: 'sm num' }, money(num(l.unit_price))),
+        h('td', { class: 'sm num' }, money(num(l.qty) * num(l.unit_price))),
+        h('td', { class: 'sm num' }, num(l.unit_price) > 0 ? pct((num(l.unit_price) - num(l.unit_cost) * (1 + num(q.overhead_pct) / 100)) / num(l.unit_price) * 100) : '—')))))), { flush: true }),
+    versions.length > 1 ? card(tx('versions'), quoteList(versions), { flush: true }) : null,
+  ];
+}
+
+function printQuote(q: Quote, ls: QLine[]) {
+  document.querySelector('.printdoc')?.remove();
+  const shown = ls.filter((l) => l.show_on_quote);
+  const hiddenTotal = ls.filter((l) => !l.show_on_quote).reduce((s, l) => s + num(l.qty) * num(l.unit_price), 0);
+  const m = (n: number) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const doc = h('div', { class: 'printdoc' },
+    h('div', { class: 'phd' }, h('div', null, h('div', { class: 'pco' }, cfg.company_name || ' '), h('div', { class: 'pre sm' }, cfg.company_address),
+      cfg.company_tax_no ? h('div', { class: 'sm' }, `Tax ID ${cfg.company_tax_no}`) : null, cfg.company_phone ? h('div', { class: 'sm' }, cfg.company_phone) : null),
+      h('div', { class: 'pttl' }, h('div', null, 'QUOTATION / ใบเสนอราคา'), h('div', { class: 'sm' }, `${qLabel(q)} · ${d(q.quote_date)}`),
+        q.valid_until ? h('div', { class: 'sm' }, `Valid until ${d(q.valid_until)}`) : null)),
+    h('div', { class: 'pto' }, h('b', null, q.customer_name), q.customer_address ? h('div', { class: 'pre' }, q.customer_address) : null,
+      q.customer_company_no ? h('div', null, `Tax ID ${q.customer_company_no}`) : null, q.contact_name ? h('div', null, `Attn: ${q.contact_name}${q.contact_position ? ', ' + q.contact_position : ''}`) : null),
+    h('div', { class: 'psub' }, q.title),
+    h('table', { class: 'ptab' }, h('thead', null, h('tr', null, ['#', 'Description', 'Qty', 'Unit', 'Unit price', 'Amount'].map((x) => h('th', null, x)))),
+      h('tbody', null, shown.map((l, i) => h('tr', null, h('td', null, String(i + 1)), h('td', null, l.description), h('td', { class: 'num' }, String(num(l.qty))), h('td', null, l.unit ?? ''),
+        h('td', { class: 'num' }, m(num(l.unit_price))), h('td', { class: 'num' }, m(num(l.qty) * num(l.unit_price))))),
+        hiddenTotal ? h('tr', null, h('td', null, String(shown.length + 1)), h('td', null, 'Services and other costs'), h('td', { class: 'num' }, '1'), h('td', null, 'lot'),
+          h('td', { class: 'num' }, m(hiddenTotal)), h('td', { class: 'num' }, m(hiddenTotal))) : null)),
+    h('div', { class: 'ptot' }, [['Subtotal', num(q.price_total)], ...(num(q.discount) ? [['Discount', -num(q.discount)]] : []), ['Net', num(q.net_price)],
+      [`VAT ${num(q.vat_pct)}%`, num(q.vat_amount)], ['Grand total (THB)', num(q.grand_total)]].map(([l, v]) => h('div', null, h('span', null, l as string), h('b', null, m(v as number))))),
+    q.payment_terms ? h('div', { class: 'sm' }, `Payment: ${q.payment_terms}`) : null, q.delivery ? h('div', { class: 'sm' }, `Delivery: ${q.delivery}`) : null,
+    q.terms ? h('div', { class: 'sm pre pterms' }, q.terms) : null,
+    h('div', { class: 'psig' }, h('div', null, h('div', { class: 'line' }), `Prepared by ${q.owner_name ?? q.created_by_name}`),
+      h('div', null, h('div', { class: 'line' }), 'Authorised signature'), h('div', null, h('div', { class: 'line' }), 'Accepted by customer')));
+  document.body.append(doc);
+  window.print();
+  setTimeout(() => doc.remove(), 1000);
+}
+
+// ---------- settings ----------
+function settingsView() {
+  const s = cfg;
+  const n = (v: number, step = 1) => h('input', { type: 'number', min: 0, step, value: v }) as HTMLInputElement;
+  const f = { overhead: n(s.overhead_pct, 0.5), target: n(s.target_margin_pct, 0.5), below: n(s.approve_below_margin_pct, 0.5), above: n(s.approve_above_amount, 10000),
+    vat: n(s.vat_pct, 0.5), valid: n(s.valid_days), pay: h('input', { value: s.payment_terms }) as HTMLInputElement, terms: h('textarea', { rows: 4 }, s.terms) as HTMLTextAreaElement,
+    co: h('input', { value: s.company_name }) as HTMLInputElement, addr: h('textarea', { rows: 2 }, s.company_address) as HTMLTextAreaElement,
+    tax: h('input', { value: s.company_tax_no }) as HTMLInputElement, phone: h('input', { value: s.company_phone }) as HTMLInputElement };
+  const cats = s.categories.map((c) => ({ ...c }));
+  const tbody = h('tbody');
+  const draw = () => tbody.replaceChildren(...cats.map((c, i) => {
+    const inp = (k: 'en' | 'th' | 'unit') => { const x = h('input', { value: c[k] ?? '' }) as HTMLInputElement; x.addEventListener('input', () => { c[k] = x.value; }); return x; };
+    const rate = h('input', { type: 'number', min: 0, step: 100, value: c.rate ?? '' }) as HTMLInputElement; rate.addEventListener('input', () => { c.rate = rate.value ? num(rate.value) : undefined; });
+    return h('tr', null, h('td', null, inp('en')), h('td', null, inp('th')), h('td', null, inp('unit')), h('td', null, rate),
+      h('td', null, cats.length > 1 ? h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { cats.splice(i, 1); draw(); } }, '×') : null));
+  }));
+  draw();
+  const save = async () => {
+    if (!(await ensureMfa(root, render))) return;
+    const out = cats.map((c) => ({ ...c, key: c.key || (c.en || 'cat').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'cat' + Math.random().toString(36).slice(2, 6) }));
+    try {
+      cfg = await rpc<Settings>('bd_settings_save', { p: { categories: out, overhead_pct: num(f.overhead.value), target_margin_pct: num(f.target.value),
+        approve_below_margin_pct: num(f.below.value), approve_above_amount: num(f.above.value), vat_pct: num(f.vat.value), valid_days: num(f.valid.value),
+        payment_terms: f.pay.value, terms: f.terms.value, company_name: f.co.value, company_address: f.addr.value, company_tax_no: f.tax.value, company_phone: f.phone.value } });
+      toast(tx('saved')); render();
+    } catch { /* shown */ }
+  };
+  return [
+    h('div', { class: 'banner info' }, tx('settingsHelp')),
+    card(tx('marginsApproval'), h('div', { class: 'fg' }, field(tx('overheadPct'), f.overhead, { help: tx('overheadHelp') }), field(tx('targetMargin'), f.target, { help: tx('targetHelp') }),
+      field(tx('approveBelow'), f.below, { help: tx('approveBelowHelp') }), field(tx('approveAbove'), f.above, { help: tx('approveAboveHelp') }),
+      field(tx('vatPct'), f.vat), field(tx('validDays'), f.valid))),
+    card(tx('costCategories'), [h('div', { class: 'tw' }, h('table', { class: 't' }, h('thead', null, h('tr', null, [tx('nameEn'), tx('nameTh'), tx('defaultUnit'), tx('standardCost'), ''].map((x) => h('th', null, x)))), tbody)),
+      h('div', { class: 'row pad' }, h('button', { type: 'button', class: 'btn sm', onclick: () => { cats.push({ key: '', en: '', th: '', unit: '' }); draw(); } }, '+ ' + tx('addCategory')))], { flush: true }),
+    card(tx('printHeader'), [h('div', { class: 'fg' }, field(tx('companyName'), f.co), field(tx('taxNo'), f.tax), field(tx('phone'), f.phone), field(tx('paymentTerms'), f.pay)),
+      field(tx('address'), f.addr, { full: true }), field(tx('defaultTerms'), f.terms, { full: true })]),
+    h('div', { class: 'filters' }, h('button', { class: 'btn p', onclick: save }, t('save'))),
+  ];
 }
 
 start().catch((e) => mount(root, h('div', { class: 'auth' }, h('div', { class: 'box' }, errText(e), h('button', { class: 'go', onclick: () => location.reload() }, t('retry'))))));

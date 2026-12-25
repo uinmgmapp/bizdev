@@ -9,6 +9,8 @@ Access is given in Admin > Employees > Access, platform `bizdev`, with a role:
 
 Part 1 (live): customers (shared, no duplicate names), contacts, leads with a pipeline (new, contacted, qualified, proposal, negotiation, won, lost with a reason), activities (calls, visits, meetings, emails, demos, notes) with next steps that drive My work, and a dashboard with pipeline value, win rate and lead sources.
 
-Next: quotations with cost structure and approval, negotiation to contract and closing, implementation, and Sales Administration tools.
+Part 2 (live): quotations on a lead with a cost structure (cost types, unit cost and price, supplier, lines hidden from the customer), overhead and margin, approval by the BD head when the margin or price passes the limits in Settings, versions, sent, accepted or declined, and a printable A4 quotation. The BD head changes cost types, overhead, margins, approval limits, VAT and the print header in Settings.
+
+Next: negotiation to contract and closing, implementation, and Sales Administration tools.
 
 Data lives in the core Supabase project (uinmgm-core), schema `bd`. `src/shared` is copied from `packages/shared` in uinmgmapp/uinmgmapp.github.io. Build: `npm ci && npm run build`. Pushing to main publishes through GitHub Actions (Pages needs the repository to be public).
