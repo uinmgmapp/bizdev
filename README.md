@@ -15,6 +15,8 @@ Catalog (live): products and services with their cost per unit and an optional c
 
 Part 3 (live): Close as won makes a contract from the lead (and its sent quotation), with the customer reference, value, dates and a renewal reminder; recording it as signed with the signed file (private bucket bd-contracts) marks the lead won. Contracts are handed over to Implementation, who accept them. Renewals due show in My work; Renew makes the next period as a draft. Lost leads keep a reason category and competitor.
 
-Next: implementation (or Project Management) and Sales Administration tools.
+Part 5 (live): Sales admin page with Documents (to get from or send to customers, with status, due date, who chases it and the file), Follow-ups (dated reminders in a person's My work), Customer feedback (three questions: satisfaction 1-5, recommend 0-10, sales team 1-5; due 14 days after handover) and Lead analysis (by period: new, won, lost, win rate, days to win, by salesperson, source, lost reason and competitor, CSV).
+
+Implementation waits for the Project Management platform (user's choice); the contract handover is the hand-off point.
 
 Data lives in the core Supabase project (uinmgm-core), schema `bd`. `src/shared` is copied from `packages/shared` in uinmgmapp/uinmgmapp.github.io. Build: `npm ci && npm run build`. Pushing to main publishes through GitHub Actions (Pages needs the repository to be public).

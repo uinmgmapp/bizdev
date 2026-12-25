@@ -23,7 +23,7 @@ type Act = { id: string; customer_id: string; customer_name: string; lead_id: st
 type Person = { id: string; full_name: string; role: string | null; supervisor_id: string | null; unit: string | null };
 type Stage = 'new' | 'contacted' | 'qualified' | 'proposal' | 'negotiation' | 'won' | 'lost';
 
-const TABS = ['dashboard', 'work', 'leads', 'quotes', 'contracts', 'catalog', 'customers', 'activities', 'settings'] as const;
+const TABS = ['dashboard', 'work', 'leads', 'quotes', 'contracts', 'salesadmin', 'catalog', 'customers', 'activities', 'settings'] as const;
 const SIDE: readonly string[] = ['dashboard', 'work'];
 type Tab = typeof TABS[number];
 const OPEN: Stage[] = ['new', 'contacted', 'qualified', 'proposal', 'negotiation'];
@@ -58,7 +58,7 @@ const srcLabel = (s: string | null) => (s ? (SOURCES.includes(s) ? tx(('src_' + 
 /** Follow-ups that wait on me: my open leads with a next step due within a week, and my activities' next steps. */
 const myFollowUps = () => leads.filter((l) => OPEN.includes(l.stage) && l.owner_id === myId() && l.next_on && l.next_on <= addDays(7))
   .sort((a, b) => a.next_on!.localeCompare(b.next_on!));
-const dueCount = () => myFollowUps().filter((l) => l.next_on! <= today()).length + quoteForMe().length + contractForMe().length;
+const dueCount = () => myFollowUps().filter((l) => l.next_on! <= today()).length + quoteForMe().length + contractForMe().length + saDue();
 function addDays(n: number) { return new Date(Date.now() + 7 * 3600e3 + n * 864e5).toISOString().slice(0, 10); }
 
 async function rpc<T = unknown>(fn: string, args: Record<string, unknown>): Promise<T> {
@@ -79,7 +79,7 @@ async function start() {
 }
 
 async function loadAll() {
-  const [c, x, l, a, p, qq, ql, st, ci, cp, kk] = await Promise.all([
+  const [c, x, l, a, p, qq, ql, st, ci, cp, kk, dd, ff, fb] = await Promise.all([
     sb.from('bd_customers').select('*').order('name').limit(5000),
     sb.from('bd_contacts').select('*').order('full_name').limit(10000),
     sb.from('bd_leads').select('*').order('created_at', { ascending: false }).limit(5000),
@@ -91,8 +91,12 @@ async function loadAll() {
     sb.from('bd_catalog').select('*').order('name').limit(5000),
     sb.from('bd_catalog_parts').select('*').limit(20000),
     sb.from('bd_contracts').select('*').order('created_at', { ascending: false }).limit(2000),
+    sb.from('bd_documents').select('*').order('created_at', { ascending: false }).limit(5000),
+    sb.from('bd_followups').select('*').order('due_on').limit(5000),
+    sb.from('bd_feedback').select('*').order('collected_on', { ascending: false }).limit(5000),
   ]);
-  for (const r of [c, x, l, a, p, qq, ql, st, ci, cp, kk]) if (r.error) throw r.error;
+  for (const r of [c, x, l, a, p, qq, ql, st, ci, cp, kk, dd, ff, fb]) if (r.error) throw r.error;
+  docs = dd.data as Doc[]; fus = ff.data as Fu[]; fbs = fb.data as Fb[];
   contracts = (kk.data as Contract[]).map((k) => ({ ...k, value: Number(k.value) }));
   if (contractOpen) contractOpen = contracts.find((v) => v.id === contractOpen!.id) ?? null;
   items = ci.data as Item[]; parts = cp.data as Part[];
@@ -110,14 +114,14 @@ function render() {
     root, active: tab === 'dashboard' ? 'dash' : tab === 'work' ? 'work' : 'bd', brand: tx('title'),
     groups: navGroups(me, '../', { dash: { href: undefined, onclick: () => goTab('dashboard') }, work: { href: undefined, onclick: () => goTab('work'), count: dueCount() || undefined } }),
     title: contractOpen ? `${contractOpen.ref} · ${contractOpen.title}` : qEdit ? tx('editQuote') : quoteOpen ? `${qLabel(quoteOpen)} · ${quoteOpen.title}` : custOpen ? `${custOpen.code} · ${cname(custOpen)}` : tx(tab), crumb: tx('title'), user: me.employee?.email ?? '', onLang: render, tab,
-    acts: tab === 'settings' || tab === 'contracts' || qEdit || quoteOpen || contractOpen ? [] : canSell() ? [tab === 'catalog' ? (canCatalog() ? h('button', { class: 'btn p', onclick: () => editItem() }, '+ ' + tx('newItem')) : null) : tab === 'quotes' ? h('button', { class: 'btn p', onclick: () => newQuote() }, '+ ' + tx('newQuote'))
+    acts: tab === 'settings' || tab === 'contracts' || tab === 'salesadmin' || qEdit || quoteOpen || contractOpen ? [] : canSell() ? [tab === 'catalog' ? (canCatalog() ? h('button', { class: 'btn p', onclick: () => editItem() }, '+ ' + tx('newItem')) : null) : tab === 'quotes' ? h('button', { class: 'btn p', onclick: () => newQuote() }, '+ ' + tx('newQuote'))
       : tab === 'customers' && !custOpen ? h('button', { class: 'btn p', onclick: () => editCustomer() }, '+ ' + tx('newCustomer'))
       : tab === 'activities' ? h('button', { class: 'btn p', onclick: () => logActivity() }, '+ ' + tx('logActivity'))
       : h('button', { class: 'btn p', onclick: () => editLead() }, '+ ' + tx('newLead'))].filter((x): x is HTMLButtonElement => Boolean(x))
       : [h('button', { class: 'btn p', onclick: () => logActivity() }, '+ ' + tx('logActivity'))],
     tabs: tabs.map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
   });
-  mount(view, contractOpen ? contractView(contractOpen) : tab === 'contracts' ? contractsView() : qEdit ? quoteEditor() : quoteOpen ? quoteView(quoteOpen) : tab === 'quotes' ? quotesView() : tab === 'catalog' ? catalogView() : tab === 'settings' ? settingsView() : custOpen ? customerView(custOpen) : tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'leads' ? leadsView()
+  mount(view, contractOpen ? contractView(contractOpen) : tab === 'contracts' ? contractsView() : tab === 'salesadmin' ? salesAdminView() : qEdit ? quoteEditor() : quoteOpen ? quoteView(quoteOpen) : tab === 'quotes' ? quotesView() : tab === 'catalog' ? catalogView() : tab === 'settings' ? settingsView() : custOpen ? customerView(custOpen) : tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'leads' ? leadsView()
     : tab === 'customers' ? customersView() : activitiesView());
 }
 
@@ -168,11 +172,14 @@ function dashboardView() {
 function workView() {
   const fu = myFollowUps();
   const stale = leads.filter((l) => OPEN.includes(l.stage) && l.owner_id === myId() && !l.next_on);
-  const qa = quoteForMe(), ka = contractForMe();
-  if (!fu.length && !stale.length && !qa.length && !ka.length) return h('div', { class: 'empty' }, tx('allClear'));
+  const qa = quoteForMe(), ka = contractForMe(), sf = myFusDue(), sd = myDocsDue(), fd = seesAll() ? fbDue() : [];
+  if (!fu.length && !stale.length && !qa.length && !ka.length && !sf.length && !sd.length && !fd.length) return h('div', { class: 'empty' }, tx('allClear'));
   return [
     qa.length ? card(`${tx('quotesForYou')} (${qa.length})`, quoteList(qa), { flush: true }) : null,
     ka.length ? card(`${tx('contractsForYou')} (${ka.length})`, contractList(ka), { flush: true }) : null,
+    sf.length ? card(`${tx('followUpsTab')} (${sf.length})`, fuList(sf), { flush: true }) : null,
+    sd.length ? card(`${tx('docsForYou')} (${sd.length})`, docList(sd), { flush: true }) : null,
+    fd.length ? card(`${tx('fbDue')} (${fd.length})`, h('ul', { class: 'list' }, fd.map((k) => h('li', null, h('div', { class: 'grow' }, h('div', null, h('span', { class: 'ref' }, k.ref), ' ', h('b', null, k.title), ` · ${k.customer_name}`)), h('button', { class: 'btn sm p', onclick: () => editFb({ contract: k }) }, tx('recordFeedback'))))), { flush: true }) : null,
     fu.length ? card(`${tx('followUps')} (${fu.length})`, leadList(fu, true), { flush: true }) : null,
     stale.length ? card(`${tx('noNext')} (${stale.length})`, leadList(stale), { flush: true }) : null,
   ];
@@ -360,6 +367,9 @@ function customerView(c: Cust) {
         flush: true, acts: canSell() ? [h('button', { class: 'btn sm', onclick: () => editContact(c) }, '+ ' + tx('addContact'))] : [],
       })),
     role() !== 'implementation' ? card(`${tx('leads')} (${cl.length})`, leadList(cl), { flush: true }) : null,
+    card(`${tx('documents')} (${docs.filter((x) => x.customer_id === c.id).length})`, docList(docs.filter((x) => x.customer_id === c.id)), { flush: true,
+      acts: [h('button', { class: 'btn sm', onclick: () => editDoc(undefined, { customer: c.id }) }, '+ ' + tx('addDocument'))] }),
+    fbs.some((b) => b.customer_id === c.id) ? card(tx('feedback'), fbList(fbs.filter((b) => b.customer_id === c.id)), { flush: true }) : null,
     card(`${tx('activities')} (${ca.length})`, actList(ca), { flush: true }),
   ];
 }
@@ -1024,6 +1034,10 @@ function contractView(k: Contract) {
       h('dt', null, tx('handoverNotes')), h('dd', null, k.handover_notes ?? ''),
       h('dt', null, tx('status')), h('dd', null, k.accepted_at ? `${tx('handoverAccepted')} · ${fmtDateTime(k.accepted_at, lang)}${k.accepted_note ? ' · ' + k.accepted_note : ''}` : tx('handoverWaiting')))
       : h('div', { class: 'empty' }, k.status === 'signed' ? tx('noHandoverYet') : tx('handoverAfterSign'))),
+    card(`${tx('documents')} (${docs.filter((x) => x.contract_id === k.id).length})`, docList(docs.filter((x) => x.contract_id === k.id)), { flush: true,
+      acts: [h('button', { class: 'btn sm', onclick: () => editDoc(undefined, { customer: k.customer_id, lead: k.lead_id, contract: k.id }) }, '+ ' + tx('addDocument'))] }),
+    card(tx('feedback'), fbList(fbs.filter((b) => b.contract_id === k.id)), { flush: true,
+      acts: k.status !== 'draft' ? [h('button', { class: 'btn sm', onclick: () => editFb({ contract: k }) }, '+ ' + tx('recordFeedback'))] : [] }),
   ];
 }
 
@@ -1103,6 +1117,258 @@ function endContract(k: Contract, how: 'ended' | 'renewed' | 'cancelled') {
       try { const r = await rpc<Contract>('bd_contract_end', { p_id: k.id, p_how: how, p_note: note.value.trim() || null }); close(); toast(tx('saved')); await loadAll();
         contractOpen = contracts.find((x) => x.id === r.id) ?? null; render(); } catch { /* shown */ }
     });
+}
+
+// ---------- sales administration ----------
+type Doc = { id: string; customer_id: string; customer_code: string; customer_name: string; lead_id: string | null; lead_ref: string | null; contract_id: string | null; contract_ref: string | null;
+  owner_id: string | null; owner_name: string | null; doc_type: string; title: string; direction: 'from_customer' | 'to_customer' | 'internal';
+  status: 'needed' | 'requested' | 'received' | 'sent' | 'done' | 'not_needed'; due_on: string | null; assigned_to: string | null; assigned_name: string | null;
+  file_path: string | null; note: string | null; created_by: string; updated_at: string };
+type Fu = { id: string; customer_id: string | null; customer_name: string | null; lead_id: string | null; lead_ref: string | null; contract_id: string | null; contract_ref: string | null;
+  document_id: string | null; document_title: string | null; title: string; due_on: string; assigned_to: string; assigned_name: string; done_at: string | null; done_note: string | null;
+  created_by: string; created_by_name: string };
+type Fb = { id: string; customer_id: string; customer_code: string; customer_name: string; contract_id: string | null; contract_ref: string | null; contact_name: string | null;
+  stage: string; how: string; overall: number | null; recommend: number | null; sales_score: number | null; comments: string | null; follow_up: string | null;
+  collected_on: string; collected_by_name: string };
+let docs: Doc[] = [], fus: Fu[] = [], fbs: Fb[] = [];
+let saTab: 'docs' | 'follow' | 'feedback' | 'analysis' = 'docs';
+let docAll = false, fuAll = false, period: 'month' | 'quarter' | 'year' | 'all' = 'quarter';
+const DOC_OPEN = ['needed', 'requested'];
+const DOC_STATUS = ['needed', 'requested', 'received', 'sent', 'done', 'not_needed'];
+const DOC_TYPES = ['dt_company_cert', 'dt_vat_cert', 'dt_po', 'dt_contract', 'dt_nda', 'dt_invoice', 'dt_receipt', 'dt_delivery', 'dt_acceptance', 'dt_vendor_form'] as const;
+const FB_STAGES = ['after_sale', 'after_handover', 'after_golive', 'periodic'];
+const FB_HOW = ['phone', 'email', 'meeting', 'form', 'other'];
+const docOpen = (x: Doc) => DOC_OPEN.includes(x.status);
+const canEditDoc = (x: Doc) => seesAll() || x.created_by === myId() || x.assigned_to === myId() || canEdit(x.owner_id);
+const docPill = (x: Doc) => h('span', { class: `pill ${['received', 'sent', 'done'].includes(x.status) ? 'grn' : x.status === 'not_needed' ? '' : x.due_on && x.due_on < today() ? 'red' : 'amb'}` }, tx(('ds_' + x.status) as TKey));
+const fbDue = () => contracts.filter((k) => k.handover_at && k.handover_at.slice(0, 10) <= addDays(-14) && k.status === 'signed' && !fbs.some((b) => b.contract_id === k.id));
+const myDocsDue = () => docs.filter((x) => docOpen(x) && x.assigned_to === myId() && (!x.due_on || x.due_on <= addDays(7)));
+const myFusDue = () => fus.filter((f) => !f.done_at && f.assigned_to === myId() && f.due_on <= addDays(7)).sort((a, b) => a.due_on.localeCompare(b.due_on));
+const saDue = () => myDocsDue().filter((x) => x.due_on && x.due_on <= today()).length + myFusDue().filter((f) => f.due_on <= today()).length + (seesAll() ? fbDue().length : 0);
+const avg = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+const nps = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x != null); return v.length ? Math.round((v.filter((x) => x >= 9).length - v.filter((x) => x <= 6).length) / v.length * 100) : null; };
+
+function docList(list: Doc[]) {
+  if (!list.length) return h('div', { class: 'empty' }, tx('nothing'));
+  return h('ul', { class: 'list' }, list.map((x) => h('li', { class: 'r', onclick: () => editDoc(x) },
+    h('div', { class: 'grow' },
+      h('div', null, h('b', null, x.title), ` · ${x.customer_name}`, x.contract_ref ? h('span', { class: 'ref' }, ' ' + x.contract_ref) : x.lead_ref ? h('span', { class: 'ref' }, ' ' + x.lead_ref) : null),
+      h('div', { class: 'xs mut' }, [x.doc_type, tx(('dd_' + x.direction) as TKey), x.assigned_name, x.due_on ? `${docOpen(x) && x.due_on < today() ? tx('overdue') + ' ' : ''}${tx('dueOn')} ${d(x.due_on)}` : null,
+        x.file_path ? tx('hasFile') : null].filter(Boolean).join(' · '))),
+    docPill(x))));
+}
+
+function fuList(list: Fu[]) {
+  if (!list.length) return h('div', { class: 'empty' }, tx('nothing'));
+  return h('ul', { class: 'list' }, list.map((f) => h('li', null,
+    h('div', { class: 'grow' },
+      h('div', null, h('b', null, f.title), f.customer_name ? ` · ${f.customer_name}` : '', [f.contract_ref, f.lead_ref].filter(Boolean).map((r) => h('span', { class: 'ref' }, ' ' + r))),
+      h('div', { class: 'xs mut' }, [f.done_at ? `${tx('doneOn')} ${d(f.done_at)}${f.done_note ? ': ' + f.done_note : ''}` : `${f.due_on < today() ? tx('overdue') + ' ' : ''}${d(f.due_on)}`,
+        f.assigned_name, f.document_title ? `${tx('document')}: ${f.document_title}` : null].filter(Boolean).join(' · '))),
+    !f.done_at && (f.assigned_to === myId() || f.created_by === myId() || seesAll())
+      ? h('button', { class: 'btn sm', onclick: () => doneFu(f) }, tx('markDone'))
+      : f.done_at ? h('span', { class: 'pill grn' }, tx('doneWord')) : null)));
+}
+
+function fbList(list: Fb[]) {
+  if (!list.length) return h('div', { class: 'empty' }, tx('noFeedback'));
+  return h('ul', { class: 'list' }, list.map((b) => h('li', null,
+    h('div', { class: 'grow' },
+      h('div', null, h('b', null, b.customer_name), b.contract_ref ? h('span', { class: 'ref' }, ' ' + b.contract_ref) : null, ` · ${tx(('fs_' + b.stage) as TKey)}`),
+      h('div', { class: 'xs mut' }, [d(b.collected_on), tx(('fh_' + b.how) as TKey), b.contact_name, b.collected_by_name].filter(Boolean).join(' · ')),
+      b.comments ? h('div', { class: 'sm' }, b.comments) : null,
+      b.follow_up ? h('div', { class: 'xs mut' }, `${tx('fbFollowUp')}: ${b.follow_up}`) : null),
+    h('div', { class: 'sm' }, [b.overall != null ? `${b.overall}/5` : null, b.recommend != null ? `${tx('npsShort')} ${b.recommend}` : null].filter(Boolean).join(' · ')))));
+}
+
+function salesAdminView() {
+  const openDocs = docs.filter(docOpen), myOpenFus = fus.filter((f) => !f.done_at && (fuAll ? true : f.assigned_to === myId()));
+  const tabs: [typeof saTab, string, number | null][] = [['docs', tx('documents'), openDocs.length], ['follow', tx('followUpsTab'), fus.filter((f) => !f.done_at && f.assigned_to === myId()).length],
+    ['feedback', tx('feedback'), seesAll() ? fbDue().length : null], ...(role() !== 'implementation' ? [['analysis', tx('analysis'), null] as [typeof saTab, string, null]] : [])];
+  const bar = h('div', { class: 'ptabs' }, tabs.map(([k, l, n]) => h('button', { class: saTab === k ? 'on' : '', onclick: () => { saTab = k; render(); } }, l, n ? h('span', { class: 'n' }, String(n)) : null)));
+  const toggle = (on: boolean, set: (v: boolean) => void, a: string, b: string) => h('div', { class: 'filters' },
+    h('button', { class: on ? 'btn sm' : 'btn sm p', onclick: () => { set(false); render(); } }, a), h('button', { class: on ? 'btn sm p' : 'btn sm', onclick: () => { set(true); render(); } }, b));
+  if (saTab === 'docs') {
+    const list = (docAll ? docs : openDocs).slice().sort((a, b) => (a.due_on ?? '9999').localeCompare(b.due_on ?? '9999'));
+    return [bar, h('div', { class: 'banner info' }, tx('docsHelp')), toggle(docAll, (v) => { docAll = v; }, tx('stillOpen'), tx('allDocs')),
+      card(null, docList(list), { flush: true, acts: [h('button', { class: 'btn sm p', onclick: () => editDoc() }, '+ ' + tx('addDocument'))] })];
+  }
+  if (saTab === 'follow') {
+    const done = fus.filter((f) => f.done_at && (fuAll || f.assigned_to === myId())).sort((a, b) => b.done_at!.localeCompare(a.done_at!)).slice(0, 30);
+    return [bar, h('div', { class: 'banner info' }, tx('fuHelp')), seesAll() || people.some((p) => p.supervisor_id === myId()) ? toggle(fuAll, (v) => { fuAll = v; }, tx('mine'), tx('everyone')) : null,
+      card(tx('openFus'), fuList(myOpenFus.sort((a, b) => a.due_on.localeCompare(b.due_on))), { flush: true, acts: [h('button', { class: 'btn sm p', onclick: () => editFu({}) }, '+ ' + tx('addFollowUp'))] }),
+      done.length ? card(tx('doneFus'), fuList(done), { flush: true }) : null];
+  }
+  if (saTab === 'feedback') {
+    const due = fbDue();
+    const ov = avg(fbs.map((b) => b.overall)), ss = avg(fbs.map((b) => b.sales_score)), n = nps(fbs.map((b) => b.recommend));
+    return [bar, h('div', { class: 'banner info' }, tx('fbHelp')),
+      h('div', { class: 'kpis' }, kpi(fbs.length, tx('fbCount')), kpi(ov == null ? '—' : ov.toFixed(1) + ' / 5', tx('fbOverall')), kpi(n == null ? '—' : String(n), tx('fbNps'), n != null && n < 0 ? 'red' : ''),
+        kpi(ss == null ? '—' : ss.toFixed(1) + ' / 5', tx('fbSales'))),
+      due.length ? card(`${tx('fbDue')} (${due.length})`, h('ul', { class: 'list' }, due.map((k) => h('li', null,
+        h('div', { class: 'grow' }, h('div', null, h('span', { class: 'ref' }, k.ref), ' ', h('b', null, k.title), ` · ${k.customer_name}`),
+          h('div', { class: 'xs mut' }, `${tx('handedOver')} ${d(k.handover_at)}`)),
+        h('button', { class: 'btn sm p', onclick: () => editFb({ contract: k }) }, tx('recordFeedback'))))), { flush: true }) : null,
+      card(tx('feedback'), fbList(fbs), { flush: true, acts: [h('button', { class: 'btn sm', onclick: () => editFb({}) }, '+ ' + tx('recordFeedback'))] })];
+  }
+  return [bar, ...analysisView()];
+}
+
+function inPeriod(iso: string | null) {
+  if (!iso) return false;
+  if (period === 'all') return true;
+  const t0 = today(); const y = t0.slice(0, 4), m = Number(t0.slice(5, 7));
+  const from = period === 'year' ? `${y}-01-01` : period === 'month' ? `${t0.slice(0, 7)}-01` : `${y}-${String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, '0')}-01`;
+  return iso.slice(0, 10) >= from;
+}
+
+function analysisView() {
+  const created = leads.filter((l) => inPeriod(l.created_at));
+  const closed = leads.filter((l) => (l.stage === 'won' || l.stage === 'lost') && inPeriod(l.closed_at));
+  const won = closed.filter((l) => l.stage === 'won'), lost = closed.filter((l) => l.stage === 'lost');
+  const days = (l: Lead) => (l.closed_at ? (Date.parse(l.closed_at) - Date.parse(l.created_at)) / 864e5 : 0);
+  const cycle = won.length ? Math.round(won.reduce((s, l) => s + days(l), 0) / won.length) : null;
+  const sum = (ls: Lead[]) => ls.reduce((s, l) => s + (l.value ?? 0), 0);
+  const pct = (a: number, b: number) => (b ? Math.round(a / b * 100) + '%' : '—');
+  const owners = [...new Set([...created, ...closed].map((l) => l.owner_id ?? ''))].map((o) => {
+    const c = created.filter((l) => (l.owner_id ?? '') === o), w = won.filter((l) => (l.owner_id ?? '') === o), x = lost.filter((l) => (l.owner_id ?? '') === o);
+    return { name: [...created, ...closed].find((l) => (l.owner_id ?? '') === o)?.owner_name ?? tx('noOwner'), c: c.length, w: w.length, x: x.length, v: sum(w) };
+  }).sort((a, b) => b.v - a.v);
+  const srcs = [...new Set(created.map((l) => l.source ?? ''))].map((s) => {
+    const c = created.filter((l) => (l.source ?? '') === s); return { s, c: c.length, w: c.filter((l) => l.stage === 'won').length, v: sum(c.filter((l) => l.stage === 'won')) };
+  }).sort((a, b) => b.c - a.c);
+  const qs = quotes.filter((q) => inPeriod(q.created_at) && q.status !== 'superseded');
+  const qSent = qs.filter((q) => ['sent', 'accepted', 'declined'].includes(q.status)).length, qAcc = qs.filter((q) => q.status === 'accepted').length;
+  const table = (heads: string[], rows: (string | number)[][]) => rows.length ? h('div', { class: 'tw' }, h('table', { class: 't' }, h('thead', null, h('tr', null, heads.map((x) => h('th', null, x)))),
+    h('tbody', null, rows.map((r) => h('tr', null, r.map((c, i) => h('td', { class: i ? 'sm' : '' }, String(c)))))))) : h('div', { class: 'empty' }, tx('nothing'));
+  const csv = () => {
+    const head = ['ref', 'customer', 'title', 'owner', 'source', 'stage', 'value', 'created', 'closed', 'lost_category', 'lost_to', 'lost_reason'];
+    const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const rows = [...new Map([...created, ...closed].map((l) => [l.id, l])).values()].map((l) => [l.ref, l.customer_name, l.title, l.owner_name, l.source, l.stage, l.value, l.created_at.slice(0, 10),
+      l.closed_at?.slice(0, 10), l.lost_category, l.lost_to, l.lost_reason].map(esc).join(','));
+    const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + [head.join(','), ...rows].join('\n')], { type: 'text/csv' })), download: `leads-${period}-${today()}.csv` });
+    document.body.append(a); a.click(); a.remove();
+  };
+  return [
+    h('div', { class: 'filters' }, h('select', { onchange: (e: Event) => { period = (e.target as HTMLSelectElement).value as typeof period; render(); } },
+      (['month', 'quarter', 'year', 'all'] as const).map((p) => opt(p, tx(('per_' + p) as TKey), period === p))),
+      h('span', { class: 'grow' }), h('button', { class: 'btn sm', onclick: csv }, tx('downloadCsv'))),
+    h('div', { class: 'kpis' }, kpi(created.length, tx('anNew')), kpi(won.length, tx('anWon'), 'grn'), kpi(lost.length, tx('anLost'), lost.length ? 'red' : ''),
+      kpi(pct(won.length, closed.length), tx('kpiRate')), kpi(money(sum(won)), tx('anWonValue'), 'grn'), kpi(cycle == null ? '—' : `${cycle} ${tx('daysWord')}`, tx('anCycle')),
+      kpi(pct(qAcc, qSent), tx('anQuoteRate'))),
+    h('div', { class: 'banner info' }, tx('anHelp')),
+    card(tx('anByOwner'), table([tx('owner'), tx('anNew'), tx('anWon'), tx('anLost'), tx('kpiRate'), tx('anWonValue')], owners.map((o) => [o.name, o.c, o.w, o.x, pct(o.w, o.w + o.x), money(o.v)])), { flush: true }),
+    h('div', { class: 'grid2' },
+      card(tx('bySource'), table([tx('source'), tx('leadsN'), tx('wonN'), tx('rate'), tx('anWonValue')], srcs.map((s) => [srcLabel(s.s || null), s.c, s.w, pct(s.w, s.c), money(s.v)])), { flush: true }),
+      card(tx('lostWhyCard'), table([tx('lostCategory'), tx('anLost'), tx('value')], LOST.map((k) => [k, lost.filter((l) => (l.lost_category ?? 'other') === k)] as const).filter(([, ls]) => ls.length)
+        .sort((a, b) => b[1].length - a[1].length).map(([k, ls]) => [tx(('lc_' + k) as TKey), ls.length, money(sum(ls))])), { flush: true })),
+    lost.some((l) => l.lost_to) ? card(tx('anCompetitors'), table([tx('lostTo'), tx('anLost'), tx('value')], [...new Set(lost.map((l) => l.lost_to).filter((x): x is string => Boolean(x)))]
+      .map((c) => { const ls = lost.filter((l) => l.lost_to === c); return [c, ls.length, money(sum(ls))]; }).sort((a, b) => Number(b[1]) - Number(a[1]))), { flush: true }) : null,
+  ];
+}
+
+function linkPickers(pre: { customer?: string | null; lead?: string | null; contract?: string | null }, fixed: boolean) {
+  const cust = h('select', { required: true, disabled: fixed || undefined }, opt('', '—', !pre.customer), custs.map((c) => opt(c.id, `${c.code} · ${cname(c)}`, c.id === pre.customer))) as HTMLSelectElement;
+  const lead = h('select', { disabled: fixed || undefined }) as HTMLSelectElement;
+  const kt = h('select', { disabled: fixed || undefined }) as HTMLSelectElement;
+  const fill = () => {
+    lead.replaceChildren(opt('', '—', !pre.lead), ...leads.filter((l) => l.customer_id === cust.value).map((l) => opt(l.id, `${l.ref} · ${l.title}`, l.id === pre.lead)));
+    kt.replaceChildren(opt('', '—', !pre.contract), ...contracts.filter((k) => k.customer_id === cust.value).map((k) => opt(k.id, `${k.ref} · ${k.title}`, k.id === pre.contract)));
+  };
+  cust.addEventListener('change', () => { pre = {}; fill(); }); fill();
+  return { cust, lead, kt };
+}
+const assignable = () => people.filter((p) => p.id === myId() || seesAll() || p.supervisor_id === myId());
+
+function editDoc(x?: Doc, pre: { customer?: string; lead?: string; contract?: string } = {}) {
+  const ro = x ? !canEditDoc(x) : false;
+  const { cust, lead, kt } = linkPickers(x ? { customer: x.customer_id, lead: x.lead_id, contract: x.contract_id } : pre, Boolean(x) || Boolean(pre.contract));
+  const typeIn = h('input', { required: true, list: 'bd-doc-types', value: x?.doc_type ?? '' }) as HTMLInputElement;
+  const types = h('datalist', { id: 'bd-doc-types' }, DOC_TYPES.map((k) => h('option', { value: tx(k) })));
+  const title = h('input', { required: true, value: x?.title ?? '' }) as HTMLInputElement;
+  typeIn.addEventListener('change', () => { if (!title.value) title.value = typeIn.value; });
+  const dir = h('select', null, ['from_customer', 'to_customer', 'internal'].map((v) => opt(v, tx(('dd_' + v) as TKey), v === (x?.direction ?? 'from_customer')))) as HTMLSelectElement;
+  const status = h('select', null, DOC_STATUS.map((v) => opt(v, tx(('ds_' + v) as TKey), v === (x?.status ?? 'needed')))) as HTMLSelectElement;
+  const due = h('input', { type: 'date', value: x?.due_on ?? '' }) as HTMLInputElement;
+  const who = h('select', null, assignable().map((p) => opt(p.id, p.full_name, p.id === (x?.assigned_to ?? myId())))) as HTMLSelectElement;
+  if (x?.assigned_to && !assignable().some((p) => p.id === x.assigned_to)) who.prepend(opt(x.assigned_to, x.assigned_name ?? '—', true));
+  const note = h('textarea', { rows: 2 }, x?.note ?? '') as HTMLTextAreaElement;
+  const file = h('input', { type: 'file', accept: 'application/pdf,image/png,image/jpeg' }) as HTMLInputElement;
+  for (const el of [typeIn, title, dir, status, due, who, note]) if (ro) el.setAttribute('disabled', '');
+  const { close } = sheet(x ? x.title : tx('addDocument'), [types,
+    h('div', { class: 'fg' }, field(tx('customer'), cust), field(tx('lead'), lead), field(tx('contract'), kt), field(tx('docType'), typeIn), field(tx('docName'), title),
+      field(tx('direction'), dir), field(tx('status'), status), field(tx('dueOn'), due), field(tx('assignedTo'), who),
+      !ro && canSell() ? field(tx('docFile'), file, { help: x?.file_path ? tx('fileReplaceHelp') : tx('fileHelp') }) : null),
+    field(tx('note'), note, { full: true }),
+  ] as Node[], [
+    x?.file_path ? h('button', { type: 'button', class: 'btn', onclick: () => openFile(x.file_path!) }, tx('openDocFile')) : null,
+    x && !ro ? h('button', { type: 'button', class: 'btn', onclick: () => { close(); editFu({ customer: x.customer_id, lead: x.lead_id, contract: x.contract_id, document: x.id, title: `${tx('chase')}: ${x.title}` }); } }, '+ ' + tx('addFollowUp')) : null,
+    ro ? null : h('button', { type: 'submit', class: 'btn p' }, t('save')),
+  ].filter((b): b is HTMLButtonElement => Boolean(b)), async () => {
+    if (ro) return;
+    const f = file.files?.[0];
+    if (f && f.size > 20e6) { toast(tx('fileBig'), 'err'); return; }
+    const p = { id: x?.id ?? '', customer_id: cust.value, lead_id: lead.value, contract_id: kt.value, doc_type: typeIn.value, title: title.value, direction: dir.value,
+      status: status.value, due_on: due.value, assigned_to: who.value, note: note.value };
+    try {
+      const r = await rpc<Doc>('bd_document_save', { p });
+      if (f) {
+        const path = `${r.id}/${crypto.randomUUID()}.${f.type === 'application/pdf' ? 'pdf' : f.type === 'image/png' ? 'png' : 'jpg'}`;
+        const up = await sb.storage.from('bd-contracts').upload(path, f, { contentType: f.type, upsert: false });
+        if (up.error) { toast(errText(up.error), 'err'); return; }
+        await rpc('bd_document_save', { p: { ...p, id: r.id, file_path: path, status: p.status === 'needed' || p.status === 'requested' ? (p.direction === 'to_customer' ? 'sent' : 'received') : p.status } });
+      }
+      close(); toast(tx('saved')); await refresh();
+    } catch { /* shown */ }
+  });
+}
+
+function editFu(pre: { customer?: string | null; lead?: string | null; contract?: string | null; document?: string; title?: string }) {
+  const { cust, lead, kt } = linkPickers(pre, false);
+  cust.required = false;
+  const title = h('input', { required: true, value: pre.title ?? '' }) as HTMLInputElement;
+  const due = h('input', { type: 'date', required: true, value: addDays(3) }) as HTMLInputElement;
+  const who = h('select', null, assignable().map((p) => opt(p.id, p.full_name, p.id === myId()))) as HTMLSelectElement;
+  const { close } = sheet(tx('addFollowUp'), [h('div', { class: 'fg' }, field(tx('fuWhat'), title), field(tx('dueOn'), due), field(tx('assignedTo'), who),
+    field(tx('customer'), cust), field(tx('lead'), lead), field(tx('contract'), kt))] as Node[],
+  [h('button', { type: 'submit', class: 'btn p' }, t('save'))], async () => {
+    try { await rpc('bd_followup_save', { p: { title: title.value, due_on: due.value, assigned_to: who.value, customer_id: cust.value, lead_id: lead.value, contract_id: kt.value, document_id: pre.document ?? '' } });
+      close(); toast(tx('saved')); await refresh(); } catch { /* shown */ }
+  });
+}
+
+function doneFu(f: Fu) {
+  const note = h('input', { placeholder: tx('doneHint') }) as HTMLInputElement;
+  const { close } = sheet(`${tx('markDone')} · ${f.title}`, [field(tx('note'), note, { full: true })], [h('button', { type: 'submit', class: 'btn p' }, tx('markDone'))], async () => {
+    try { await rpc('bd_followup_done', { p_id: f.id, p_note: note.value, p_done: true }); close(); toast(tx('saved')); await refresh(); } catch { /* shown */ }
+  });
+}
+
+function editFb(pre: { contract?: Contract; customer?: string }) {
+  const k = pre.contract;
+  const cust = h('select', { required: true, disabled: k ? true : undefined }, opt('', '—', !k && !pre.customer), custs.map((c) => opt(c.id, `${c.code} · ${cname(c)}`, c.id === (k?.customer_id ?? pre.customer)))) as HTMLSelectElement;
+  const kt = h('select', { disabled: k ? true : undefined }) as HTMLSelectElement;
+  const who = h('select') as HTMLSelectElement;
+  const fill = () => {
+    kt.replaceChildren(opt('', '—', !k), ...contracts.filter((c) => c.customer_id === cust.value).map((c) => opt(c.id, `${c.ref} · ${c.title}`, c.id === k?.id)));
+    who.replaceChildren(opt('', '—'), ...contacts.filter((c) => c.customer_id === cust.value && c.active).map((c) => opt(c.id, c.full_name, c.is_primary)));
+  };
+  cust.addEventListener('change', fill); fill();
+  const stage = h('select', null, FB_STAGES.map((s) => opt(s, tx(('fs_' + s) as TKey), s === (k ? 'after_handover' : 'after_sale')))) as HTMLSelectElement;
+  const how = h('select', null, FB_HOW.map((s) => opt(s, tx(('fh_' + s) as TKey)))) as HTMLSelectElement;
+  const scale = (n: number, from: number) => h('select', null, opt('', '—'), Array.from({ length: n }, (_, i) => opt(String(from + i), String(from + i)))) as HTMLSelectElement;
+  const overall = scale(5, 1), rec = scale(11, 0), sales = scale(5, 1);
+  const on = h('input', { type: 'date', value: today(), max: today() }) as HTMLInputElement;
+  const comments = h('textarea', { rows: 3 }) as HTMLTextAreaElement;
+  const follow = h('textarea', { rows: 2, placeholder: tx('fbFollowHint') }) as HTMLTextAreaElement;
+  const { close } = sheet(tx('recordFeedback'), [h('div', { class: 'mut sm' }, tx('fbAsk')),
+    h('div', { class: 'fg' }, field(tx('customer'), cust), field(tx('contract'), kt), field(tx('contactPerson'), who), field(tx('fbStage'), stage), field(tx('fbHow'), how), field(tx('fbDate'), on),
+      field(tx('fbQ1'), overall, { help: tx('fbQ1h') }), field(tx('fbQ2'), rec, { help: tx('fbQ2h') }), field(tx('fbQ3'), sales, { help: tx('fbQ1h') })),
+    field(tx('fbComments'), comments, { full: true }), field(tx('fbFollowUp'), follow, { full: true })] as Node[],
+  [h('button', { type: 'submit', class: 'btn p' }, t('save'))], async () => {
+    try { await rpc('bd_feedback_save', { p: { customer_id: cust.value, contract_id: kt.value, contact_id: who.value, stage: stage.value, how: how.value, overall: overall.value,
+      recommend: rec.value, sales_score: sales.value, comments: comments.value, follow_up: follow.value, collected_on: on.value } }); close(); toast(tx('saved')); await refresh(); } catch { /* shown */ }
+  });
 }
 
 start().catch((e) => mount(root, h('div', { class: 'auth' }, h('div', { class: 'box' }, errText(e), h('button', { class: 'go', onclick: () => location.reload() }, t('retry'))))));
