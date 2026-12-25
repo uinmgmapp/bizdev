@@ -1,6 +1,18 @@
 import { lang } from './shared/i18n';
 
 const en = {
+  catalog: 'Catalog', newItem: 'Add item', item: 'Item', itemName: 'Item name', kProduct: 'Product', kService: 'Service', allKinds2: 'Products and services',
+  itemCost: 'Cost per unit', itemCostHelp: 'The initial cost. When the item has parts below, this is their total.', listPrice: 'List price', listPriceHelp: 'Optional. Filled in as the price when the item is picked.',
+  supplier: 'Supplier', usedIn: 'In quotations', partsN: 'parts', inactiveItem: 'Not offered', activeItem: 'Still offered',
+  breakdown: 'Cost breakdown', breakdownHelp: 'Optional. List what the item is made of, such as the device, licences and man-days. The item\'s cost becomes their total.',
+  addPart: 'Add part', lineCost: 'Cost', searchCatalog: 'Search item, code or cost type', noItems: 'No items yet. Add the products and services you sell, with what each costs you.',
+  catalogHelp: 'The catalog keeps each product and service with its cost. Sales pick from it when building a quotation, so they see the total cost before setting a price.',
+  noItemsYou: 'The catalog is empty. Add items under Catalog first.', noItemsAsk: 'The catalog is empty. Sales Administration or the BD head can add items.',
+  unitWord: 'unit', pickCost: 'Cost of what you picked', addSelected: 'Add to quotation', pickNone: 'Type a quantity for at least one item.', addFromCatalog: 'Add from catalog',
+  costFirstHelp: 'Build the cost first. Prices stay empty until you set them below.', costAndPricing: 'Cost and pricing',
+  priceAtTarget: 'Price for {m}% margin', lowestNoApproval: 'Lowest price without approval ({m}%)', useTarget: 'Price every line at {m}% margin', or: 'or',
+  totalPriceHint: 'Total price you propose', spreadPrice: 'Spread over the lines', spreadNeed: 'Add costs and type a total price first.',
+  pricingHelp: 'Spreading divides your total price across the lines in proportion to their cost. You can still change any line\'s price.',
   quotes: 'Quotations', settings: 'Settings', newQuote: 'New quotation', editQuote: 'Edit quotation', quotesForYou: 'Quotations for you', noQuotes: 'No quotations yet.',
   qDrafts: 'Drafts', qWaiting: 'Waiting for approval', qOut: 'Approved and sent', qClosed: 'Accepted and declined',
   q_draft: 'Draft', q_approval: 'Waiting for approval', q_approved: 'Approved', q_rejected: 'Sent back', q_sent: 'Sent to customer', q_accepted: 'Accepted', q_declined: 'Declined', q_superseded: 'Replaced by a newer version',
@@ -53,6 +65,18 @@ const en = {
 };
 type Dict = typeof en;
 const th: Dict = {
+  catalog: 'แคตตาล็อก', newItem: 'เพิ่มรายการ', item: 'รายการ', itemName: 'ชื่อรายการ', kProduct: 'สินค้า', kService: 'บริการ', allKinds2: 'สินค้าและบริการ',
+  itemCost: 'ต้นทุนต่อหน่วย', itemCostHelp: 'ต้นทุนเริ่มต้น ถ้ามีส่วนประกอบด้านล่าง จะเป็นยอดรวมของส่วนประกอบ', listPrice: 'ราคาตั้ง', listPriceHelp: 'ไม่บังคับ ใช้เป็นราคาเมื่อเลือกรายการนี้',
+  supplier: 'ผู้ขาย', usedIn: 'ในใบเสนอราคา', partsN: 'ส่วนประกอบ', inactiveItem: 'เลิกขายแล้ว', activeItem: 'ยังขายอยู่',
+  breakdown: 'โครงสร้างต้นทุน', breakdownHelp: 'ไม่บังคับ ระบุส่วนประกอบ เช่น อุปกรณ์ ไลเซนส์ และ man-day ต้นทุนของรายการจะเป็นยอดรวมของส่วนประกอบ',
+  addPart: 'เพิ่มส่วนประกอบ', lineCost: 'ต้นทุน', searchCatalog: 'ค้นหารายการ รหัส หรือประเภทต้นทุน', noItems: 'ยังไม่มีรายการ เพิ่มสินค้าและบริการที่ขาย พร้อมต้นทุน',
+  catalogHelp: 'แคตตาล็อกเก็บสินค้าและบริการพร้อมต้นทุน ฝ่ายขายเลือกจากที่นี่เมื่อทำใบเสนอราคา จึงเห็นต้นทุนรวมก่อนตั้งราคา',
+  noItemsYou: 'แคตตาล็อกยังว่าง เพิ่มรายการที่แคตตาล็อกก่อน', noItemsAsk: 'แคตตาล็อกยังว่าง ฝ่ายธุรการขายหรือหัวหน้าฝ่ายเพิ่มรายการได้',
+  unitWord: 'หน่วย', pickCost: 'ต้นทุนของรายการที่เลือก', addSelected: 'เพิ่มในใบเสนอราคา', pickNone: 'ใส่จำนวนอย่างน้อยหนึ่งรายการ', addFromCatalog: 'เพิ่มจากแคตตาล็อก',
+  costFirstHelp: 'ทำต้นทุนก่อน ราคาจะว่างไว้จนกว่าคุณตั้งด้านล่าง', costAndPricing: 'ต้นทุนและการตั้งราคา',
+  priceAtTarget: 'ราคาที่กำไร {m}%', lowestNoApproval: 'ราคาต่ำสุดที่ไม่ต้องอนุมัติ ({m}%)', useTarget: 'ตั้งราคาทุกรายการที่กำไร {m}%', or: 'หรือ',
+  totalPriceHint: 'ราคารวมที่จะเสนอ', spreadPrice: 'กระจายไปทุกรายการ', spreadNeed: 'ใส่ต้นทุนและราคารวมก่อน',
+  pricingHelp: 'การกระจายจะแบ่งราคารวมไปยังแต่ละรายการตามสัดส่วนต้นทุน ยังแก้ราคารายการได้',
   quotes: 'ใบเสนอราคา', settings: 'ตั้งค่า', newQuote: 'สร้างใบเสนอราคา', editQuote: 'แก้ไขใบเสนอราคา', quotesForYou: 'ใบเสนอราคาที่รอคุณ', noQuotes: 'ยังไม่มีใบเสนอราคา',
   qDrafts: 'ฉบับร่าง', qWaiting: 'รออนุมัติ', qOut: 'อนุมัติและส่งแล้ว', qClosed: 'ลูกค้าตอบรับและปฏิเสธ',
   q_draft: 'ฉบับร่าง', q_approval: 'รออนุมัติ', q_approved: 'อนุมัติแล้ว', q_rejected: 'ส่งกลับแก้ไข', q_sent: 'ส่งลูกค้าแล้ว', q_accepted: 'ลูกค้าตอบรับ', q_declined: 'ลูกค้าปฏิเสธ', q_superseded: 'มีฉบับใหม่แทนแล้ว',

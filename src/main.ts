@@ -23,7 +23,7 @@ type Act = { id: string; customer_id: string; customer_name: string; lead_id: st
 type Person = { id: string; full_name: string; role: string | null; supervisor_id: string | null; unit: string | null };
 type Stage = 'new' | 'contacted' | 'qualified' | 'proposal' | 'negotiation' | 'won' | 'lost';
 
-const TABS = ['dashboard', 'work', 'leads', 'quotes', 'customers', 'activities', 'settings'] as const;
+const TABS = ['dashboard', 'work', 'leads', 'quotes', 'catalog', 'customers', 'activities', 'settings'] as const;
 const SIDE: readonly string[] = ['dashboard', 'work'];
 type Tab = typeof TABS[number];
 const OPEN: Stage[] = ['new', 'contacted', 'qualified', 'proposal', 'negotiation'];
@@ -72,14 +72,14 @@ async function start() {
   try { me = await whoami(); } catch (e) { notice(root, tx('title'), errText(e)); return; }
   if (!me.employee) { notice(root, tx('title'), t('notLinked'), h('button', { class: 'go', onclick: signOut }, t('signOut'))); return; }
   if (!role()) { notice(root, tx('title'), tx('noAccess'), h('a', { class: 'go', href: '../' }, '← ' + t('appName'))); return; }
-  if (role() === 'implementation' && ['leads', 'work', 'quotes', 'settings'].includes(tab)) tab = 'customers';
+  if (role() === 'implementation' && ['leads', 'work', 'quotes', 'catalog', 'settings'].includes(tab)) tab = 'customers';
   if (tab === 'settings' && role() !== 'head') tab = 'dashboard';
   await loadAll();
   render();
 }
 
 async function loadAll() {
-  const [c, x, l, a, p, qq, ql, st] = await Promise.all([
+  const [c, x, l, a, p, qq, ql, st, ci, cp] = await Promise.all([
     sb.from('bd_customers').select('*').order('name').limit(5000),
     sb.from('bd_contacts').select('*').order('full_name').limit(10000),
     sb.from('bd_leads').select('*').order('created_at', { ascending: false }).limit(5000),
@@ -88,8 +88,11 @@ async function loadAll() {
     sb.from('bd_quotes').select('*').order('created_at', { ascending: false }).limit(2000),
     sb.from('bd_quote_lines').select('*').limit(20000),
     sb.rpc('bd_settings'),
+    sb.from('bd_catalog').select('*').order('name').limit(5000),
+    sb.from('bd_catalog_parts').select('*').limit(20000),
   ]);
-  for (const r of [c, x, l, a, p, qq, ql, st]) if (r.error) throw r.error;
+  for (const r of [c, x, l, a, p, qq, ql, st, ci, cp]) if (r.error) throw r.error;
+  items = ci.data as Item[]; parts = cp.data as Part[];
   quotes = qq.data as Quote[]; qlines = ql.data as QLine[]; cfg = st.data as Settings;
   if (quoteOpen) quoteOpen = quotes.find((v) => v.id === quoteOpen!.id) ?? null;
   custs = c.data as Cust[]; contacts = x.data as Contact[]; acts = a.data as Act[]; people = p.data as Person[];
@@ -99,19 +102,19 @@ async function loadAll() {
 async function refresh() { await loadAll(); render(); }
 
 function render() {
-  const tabs = TABS.filter((k) => !SIDE.includes(k) && (!['leads', 'quotes'].includes(k) || role() !== 'implementation') && (k !== 'settings' || role() === 'head'));
+  const tabs = TABS.filter((k) => !SIDE.includes(k) && (!['leads', 'quotes', 'catalog'].includes(k) || role() !== 'implementation') && (k !== 'settings' || role() === 'head'));
   const view = shell({
     root, active: tab === 'dashboard' ? 'dash' : tab === 'work' ? 'work' : 'bd', brand: tx('title'),
     groups: navGroups(me, '../', { dash: { href: undefined, onclick: () => goTab('dashboard') }, work: { href: undefined, onclick: () => goTab('work'), count: dueCount() || undefined } }),
     title: qEdit ? tx('editQuote') : quoteOpen ? `${qLabel(quoteOpen)} · ${quoteOpen.title}` : custOpen ? `${custOpen.code} · ${cname(custOpen)}` : tx(tab), crumb: tx('title'), user: me.employee?.email ?? '', onLang: render, tab,
-    acts: tab === 'settings' || qEdit || quoteOpen ? [] : canSell() ? [tab === 'quotes' ? h('button', { class: 'btn p', onclick: () => newQuote() }, '+ ' + tx('newQuote'))
+    acts: tab === 'settings' || qEdit || quoteOpen ? [] : canSell() ? [tab === 'catalog' ? (canCatalog() ? h('button', { class: 'btn p', onclick: () => editItem() }, '+ ' + tx('newItem')) : null) : tab === 'quotes' ? h('button', { class: 'btn p', onclick: () => newQuote() }, '+ ' + tx('newQuote'))
       : tab === 'customers' && !custOpen ? h('button', { class: 'btn p', onclick: () => editCustomer() }, '+ ' + tx('newCustomer'))
       : tab === 'activities' ? h('button', { class: 'btn p', onclick: () => logActivity() }, '+ ' + tx('logActivity'))
-      : h('button', { class: 'btn p', onclick: () => editLead() }, '+ ' + tx('newLead'))]
+      : h('button', { class: 'btn p', onclick: () => editLead() }, '+ ' + tx('newLead'))].filter((x): x is HTMLButtonElement => Boolean(x))
       : [h('button', { class: 'btn p', onclick: () => logActivity() }, '+ ' + tx('logActivity'))],
     tabs: tabs.map((k) => ({ key: k, label: tx(k), onclick: () => goTab(k) })),
   });
-  mount(view, qEdit ? quoteEditor() : quoteOpen ? quoteView(quoteOpen) : tab === 'quotes' ? quotesView() : tab === 'settings' ? settingsView() : custOpen ? customerView(custOpen) : tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'leads' ? leadsView()
+  mount(view, qEdit ? quoteEditor() : quoteOpen ? quoteView(quoteOpen) : tab === 'quotes' ? quotesView() : tab === 'catalog' ? catalogView() : tab === 'settings' ? settingsView() : custOpen ? customerView(custOpen) : tab === 'dashboard' ? dashboardView() : tab === 'work' ? workView() : tab === 'leads' ? leadsView()
     : tab === 'customers' ? customersView() : activitiesView());
 }
 
@@ -475,7 +478,7 @@ type Quote = { id: string; ref: string; version: number; lead_id: string; lead_r
   submitted_at: string | null; approved_by: string | null; approved_by_name: string | null; approved_at: string | null; approval_note: string | null; sent_at: string | null;
   decided_at: string | null; decision_note: string | null; net_price: number; vat_amount: number; grand_total: number; created_at: string };
 type QLine = { id?: string; quote_id?: string; sort?: number; category: string; description: string; qty: number; unit: string | null; unit_cost: number; unit_price: number;
-  supplier: string | null; show_on_quote: boolean };
+  supplier: string | null; show_on_quote: boolean; catalog_id?: string | null; grp?: string | null };
 let quotes: Quote[] = [], qlines: QLine[] = [];
 let cfg: Settings;
 let quoteOpen: Quote | null = null;
@@ -562,34 +565,49 @@ function quoteEditor() {
   const drawLines = () => {
     body.replaceChildren(...e.lines.map((l, i) => {
       const cat = h('select', { onchange: (ev: Event) => { l.category = (ev.target as HTMLSelectElement).value; const c = cfg.categories.find((x) => x.key === l.category);
-        if (c?.unit && !l.unit) l.unit = c.unit; if (c?.rate && !l.unit_cost) { l.unit_cost = c.rate; l.unit_price = priceFor(c.rate); } drawLines(); } },
+        if (c?.unit && !l.unit) l.unit = c.unit; if (c?.rate && !l.unit_cost) l.unit_cost = c.rate; drawLines(); } },
         cfg.categories.map((c) => opt(c.key, lang === 'th' && c.th ? c.th : c.en, c.key === l.category)));
       const inp = (k: 'description' | 'unit' | 'supplier', ph = '') => { const x = h('input', { value: (l[k] as string | null) ?? '', placeholder: ph }) as HTMLInputElement;
         x.addEventListener('input', () => { (l as Record<string, unknown>)[k] = x.value; }); return x; };
       const n = (k: 'qty' | 'unit_cost' | 'unit_price') => { const x = h('input', { type: 'number', min: 0, step: 'any', value: l[k], class: 'qn' }) as HTMLInputElement;
-        x.addEventListener('input', () => { l[k] = num(x.value); if (k === 'unit_cost' && !x.dataset.touchedPrice) { const pr = body.querySelectorAll<HTMLInputElement>('tr')[i]?.querySelector<HTMLInputElement>('.up');
-          if (pr && !pr.dataset.touched) { l.unit_price = priceFor(l.unit_cost); pr.value = String(l.unit_price); } }
-          if (k === 'unit_price') x.dataset.touched = '1'; lineTot.textContent = money(l.qty * l.unit_price); lineM.textContent = lm(); recalc(); });
-        if (k === 'unit_price') { x.classList.add('up'); if (l.unit_price) x.dataset.touched = '1'; }
+        x.addEventListener('input', () => { l[k] = num(x.value); lineCost.textContent = money(l.qty * l.unit_cost); lineTot.textContent = money(l.qty * l.unit_price); lineM.textContent = lm(); recalc2(); });
         return x; };
       const lm = () => (l.unit_price > 0 ? pct((l.unit_price - l.unit_cost * (1 + overhead / 100)) / l.unit_price * 100) : '—');
-      const lineTot = h('span', null, money(l.qty * l.unit_price)), lineM = h('span', { class: 'xs mut' }, lm());
+      const lineTot = h('span', null, money(l.qty * l.unit_price)), lineM = h('span', { class: 'xs mut' }, lm()), lineCost = h('span', { class: 'xs mut' }, money(l.qty * l.unit_cost));
       const show = h('input', { type: 'checkbox', checked: l.show_on_quote, title: tx('showOnQuote') }) as HTMLInputElement;
       show.addEventListener('change', () => { l.show_on_quote = show.checked; });
-      return h('tr', null, h('td', null, cat), h('td', null, inp('description', tx('descHint')), inp('supplier', tx('supplierHint'))), h('td', null, n('qty')), h('td', null, inp('unit')),
-        h('td', null, n('unit_cost')), h('td', null, n('unit_price')), h('td', { class: 'num' }, lineTot, h('br'), lineM), h('td', null, show),
+      return h('tr', null, h('td', null, cat), h('td', null, l.grp ? h('div', { class: 'grptag' }, l.grp) : null, inp('description', tx('descHint')), inp('supplier', tx('supplierHint'))), h('td', null, n('qty')), h('td', null, inp('unit')),
+        h('td', null, n('unit_cost')), h('td', null, n('unit_price')), h('td', { class: 'num' }, lineCost), h('td', { class: 'num' }, lineTot, h('br'), lineM), h('td', null, show),
         h('td', null, h('button', { type: 'button', class: 'btn sm ghost', title: tx('removeLine'), onclick: () => { e.lines.splice(i, 1); drawLines(); } }, '×')));
     }));
-    recalc();
+    recalc(); showCost();
   };
-  discount.addEventListener('input', recalc);
+  const costBox = h('div', { class: 'kpis' });
+  const totalPrice = h('input', { type: 'number', min: 0, step: 1000, placeholder: tx('totalPriceHint') }) as HTMLInputElement;
+  const showCost = () => {
+    const cost = e.lines.reduce((s, l) => s + l.qty * l.unit_cost, 0), full = cost * (1 + overhead / 100);
+    costBox.replaceChildren(kpi(money(cost), tx('costTotal')), kpi(money(full), `${tx('fullCost')} (+${overhead}%)`),
+      kpi(money(Math.round(full / (1 - cfg.target_margin_pct / 100))), tx('priceAtTarget').replace('{m}', String(cfg.target_margin_pct))),
+      kpi(money(full / (1 - cfg.approve_below_margin_pct / 100)), tx('lowestNoApproval').replace('{m}', String(cfg.approve_below_margin_pct))));
+  };
+  const oldRecalc = recalc;
+  const recalc2 = () => { oldRecalc(); showCost(); };
+  const useMargin = () => { for (const l of e.lines) l.unit_price = priceFor(l.unit_cost); drawLines(); };
+  const spread = () => {
+    const want = num(totalPrice.value) + num(discount.value); const cost = e.lines.reduce((s, l) => s + l.qty * l.unit_cost, 0);
+    if (!want || !cost) { toast(tx('spreadNeed'), 'err'); return; }
+    for (const l of e.lines) l.unit_price = l.qty ? Math.round(l.unit_cost * want / cost * 100) / 100 : 0;
+    drawLines();
+  };
+  const addFromCatalog = () => pickCatalog((rows) => { e.lines.push(...rows); drawLines(); });
+  discount.addEventListener('input', recalc2);
   drawLines();
   const save = async (submit: boolean) => {
     if (!title.value.trim()) { toast(tx('needTitle'), 'err'); return; }
     try {
       const r = await rpc<Quote>('bd_quote_save', { p: { id: q?.id ?? '', lead_id: e.leadId, title: title.value, contact_id: contact.value, valid_until: valid.value,
         payment_terms: pay.value, delivery: delivery.value, discount: discount.value, terms: terms.value, notes: notes.value,
-        lines: e.lines.map((l) => ({ ...l, unit: l.unit ?? '', supplier: l.supplier ?? '' })) } });
+        lines: e.lines.map((l) => ({ ...l, unit: l.unit ?? '', supplier: l.supplier ?? '', catalog_id: l.catalog_id ?? '', grp: l.grp ?? '' })) } });
       let s = r;
       if (submit) s = await rpc<Quote>('bd_quote_submit', { p_id: r.id });
       toast(submit ? (s.status === 'approval' ? tx('sentForApproval') : tx('approvedAuto')) : tx('saved'));
@@ -602,10 +620,15 @@ function quoteEditor() {
     card(`${q ? qLabel(q) : tx('newQuote')} · ${lead?.customer_name ?? ''}`, h('div', { class: 'fg' }, field(tx('quoteTitle'), title, { full: true }), field(tx('contact'), contact),
       field(tx('validUntil'), valid), field(tx('paymentTerms'), pay), field(tx('delivery'), delivery))),
     card(tx('costLines'), [h('div', { class: 'tw' }, h('table', { class: 't qlines' },
-      h('thead', null, h('tr', null, [tx('category'), tx('description'), tx('qty'), tx('unit'), tx('unitCost'), tx('unitPrice'), tx('amount'), tx('onQuote'), ''].map((x) => h('th', null, x)))), body)),
-      h('div', { class: 'row pad' }, h('button', { type: 'button', class: 'btn sm', onclick: () => { const c = cfg.categories[0];
-        e.lines.push({ category: c.key, description: '', qty: 1, unit: c.unit ?? null, unit_cost: 0, unit_price: 0, supplier: null, show_on_quote: true }); drawLines(); } }, '+ ' + tx('addLine')),
-        h('span', { class: 'xs mut' }, tx('priceHelp').replace('{m}', String(cfg.target_margin_pct))))], { flush: true }),
+      h('thead', null, h('tr', null, [tx('category'), tx('description'), tx('qty'), tx('unit'), tx('unitCost'), tx('unitPrice'), tx('lineCost'), tx('amount'), tx('onQuote'), ''].map((x) => h('th', null, x)))), body)),
+      h('div', { class: 'row pad' }, h('button', { type: 'button', class: 'btn sm p', onclick: addFromCatalog }, '+ ' + tx('addFromCatalog')),
+        h('button', { type: 'button', class: 'btn sm', onclick: () => { const c = cfg.categories[0];
+        e.lines.push({ category: c.key, description: '', qty: 1, unit: c.unit ?? null, unit_cost: c.rate ?? 0, unit_price: 0, supplier: null, show_on_quote: true }); drawLines(); } }, '+ ' + tx('addLine')),
+        h('span', { class: 'xs mut' }, tx('costFirstHelp')))], { flush: true }),
+    card(tx('costAndPricing'), [costBox, h('div', { class: 'row pad0' },
+      h('button', { type: 'button', class: 'btn sm', onclick: useMargin }, tx('useTarget').replace('{m}', String(cfg.target_margin_pct))),
+      h('span', { class: 'xs mut' }, tx('or')), totalPrice, h('button', { type: 'button', class: 'btn sm', onclick: spread }, tx('spreadPrice'))),
+      h('div', { class: 'xs mut' }, tx('pricingHelp'))]),
     h('div', { class: 'grid2' }, card(tx('termsNotes'), [field(tx('discount'), discount), field(tx('terms'), terms, { full: true }), field(tx('notes'), notes, { full: true })]), card(tx('totals'), totals)),
   ];
 }
@@ -655,7 +678,7 @@ function quoteView(q: Quote) {
     card(tx('costLines'), h('div', { class: 'tw' }, h('table', { class: 't' },
       h('thead', null, h('tr', null, [tx('category'), tx('description'), tx('qty'), tx('unitCost'), tx('unitPrice'), tx('amount'), tx('margin')].map((x) => h('th', null, x)))),
       h('tbody', null, ls.map((l) => h('tr', null, h('td', { class: 'sm' }, catName(l.category)),
-        h('td', null, l.description, l.supplier ? h('div', { class: 'xs mut' }, l.supplier) : null, !l.show_on_quote ? h('div', { class: 'xs mut' }, tx('hiddenOnQuote')) : null),
+        h('td', null, l.grp ? h('div', { class: 'grptag' }, l.grp) : null, l.description, l.supplier ? h('div', { class: 'xs mut' }, l.supplier) : null, !l.show_on_quote ? h('div', { class: 'xs mut' }, tx('hiddenOnQuote')) : null),
         h('td', { class: 'sm' }, `${num(l.qty)} ${l.unit ?? ''}`), h('td', { class: 'sm num' }, money(num(l.unit_cost))), h('td', { class: 'sm num' }, money(num(l.unit_price))),
         h('td', { class: 'sm num' }, money(num(l.qty) * num(l.unit_price))),
         h('td', { class: 'sm num' }, num(l.unit_price) > 0 ? pct((num(l.unit_price) - num(l.unit_cost) * (1 + num(q.overhead_pct) / 100)) / num(l.unit_price) * 100) : '—')))))), { flush: true }),
@@ -665,7 +688,14 @@ function quoteView(q: Quote) {
 
 function printQuote(q: Quote, ls: QLine[]) {
   document.querySelector('.printdoc')?.remove();
-  const shown = ls.filter((l) => l.show_on_quote);
+  // lines from one catalog item print as one row under the item's name
+  const rowsP: { description: string; qty: number; unit: string; unit_price: number; amount: number }[] = [];
+  for (const l of ls.filter((x) => x.show_on_quote)) {
+    const amt = num(l.qty) * num(l.unit_price);
+    const g = l.grp ? rowsP.find((r) => r.description === l.grp) : undefined;
+    if (g) { g.amount += amt; g.unit_price = g.amount; }
+    else rowsP.push(l.grp ? { description: l.grp, qty: 1, unit: 'set', unit_price: amt, amount: amt } : { description: l.description, qty: num(l.qty), unit: l.unit ?? '', unit_price: num(l.unit_price), amount: amt });
+  }
   const hiddenTotal = ls.filter((l) => !l.show_on_quote).reduce((s, l) => s + num(l.qty) * num(l.unit_price), 0);
   const m = (n: number) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const doc = h('div', { class: 'printdoc' },
@@ -677,9 +707,9 @@ function printQuote(q: Quote, ls: QLine[]) {
       q.customer_company_no ? h('div', null, `Tax ID ${q.customer_company_no}`) : null, q.contact_name ? h('div', null, `Attn: ${q.contact_name}${q.contact_position ? ', ' + q.contact_position : ''}`) : null),
     h('div', { class: 'psub' }, q.title),
     h('table', { class: 'ptab' }, h('thead', null, h('tr', null, ['#', 'Description', 'Qty', 'Unit', 'Unit price', 'Amount'].map((x) => h('th', null, x)))),
-      h('tbody', null, shown.map((l, i) => h('tr', null, h('td', null, String(i + 1)), h('td', null, l.description), h('td', { class: 'num' }, String(num(l.qty))), h('td', null, l.unit ?? ''),
-        h('td', { class: 'num' }, m(num(l.unit_price))), h('td', { class: 'num' }, m(num(l.qty) * num(l.unit_price))))),
-        hiddenTotal ? h('tr', null, h('td', null, String(shown.length + 1)), h('td', null, 'Services and other costs'), h('td', { class: 'num' }, '1'), h('td', null, 'lot'),
+      h('tbody', null, rowsP.map((l, i) => h('tr', null, h('td', null, String(i + 1)), h('td', null, l.description), h('td', { class: 'num' }, String(l.qty)), h('td', null, l.unit),
+        h('td', { class: 'num' }, m(l.unit_price)), h('td', { class: 'num' }, m(l.amount)))),
+        hiddenTotal ? h('tr', null, h('td', null, String(rowsP.length + 1)), h('td', null, 'Services and other costs'), h('td', { class: 'num' }, '1'), h('td', null, 'lot'),
           h('td', { class: 'num' }, m(hiddenTotal)), h('td', { class: 'num' }, m(hiddenTotal))) : null)),
     h('div', { class: 'ptot' }, [['Subtotal', num(q.price_total)], ...(num(q.discount) ? [['Discount', -num(q.discount)]] : []), ['Net', num(q.net_price)],
       [`VAT ${num(q.vat_pct)}%`, num(q.vat_amount)], ['Grand total (THB)', num(q.grand_total)]].map(([l, v]) => h('div', null, h('span', null, l as string), h('b', null, m(v as number))))),
@@ -730,6 +760,114 @@ function settingsView() {
       field(tx('address'), f.addr, { full: true }), field(tx('defaultTerms'), f.terms, { full: true })]),
     h('div', { class: 'filters' }, h('button', { class: 'btn p', onclick: save }, t('save'))),
   ];
+}
+
+// ---------- catalog ----------
+type Item = { id: string; code: string; kind: 'product' | 'service'; name: string; name_th: string | null; category: string; unit: string | null; cost: number;
+  list_price: number | null; supplier: string | null; description: string | null; active: boolean; parts: number; used_in: number };
+type Part = { id?: string; item_id?: string; sort?: number; category: string; description: string; qty: number; unit: string | null; unit_cost: number; supplier: string | null };
+let items: Item[] = [], parts: Part[] = [];
+let cq = '', cKind = '';
+const canCatalog = () => ['salesadmin', 'head'].includes(role());
+const iname = (i: Item) => (lang === 'th' && i.name_th ? i.name_th : i.name);
+const partsOf = (id: string) => parts.filter((p) => p.item_id === id).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+
+function catalogView() {
+  const ql = cq.toLowerCase();
+  const list = items.filter((i) => (!cKind || i.kind === cKind) && (!ql || [i.code, i.name, i.name_th ?? '', i.supplier ?? '', catName(i.category)].some((v) => v.toLowerCase().includes(ql))));
+  const search = h('input', { type: 'search', placeholder: tx('searchCatalog'), value: cq });
+  search.addEventListener('input', () => { cq = search.value; const pos = search.selectionStart; render(); const s2 = document.querySelector<HTMLInputElement>('.filters input'); s2?.focus(); s2?.setSelectionRange(pos, pos); });
+  return [
+    h('div', { class: 'filters' }, search, h('select', { onchange: (e: Event) => { cKind = (e.target as HTMLSelectElement).value; render(); } },
+      opt('', tx('allKinds2'), !cKind), opt('product', tx('kProduct'), cKind === 'product'), opt('service', tx('kService'), cKind === 'service'))),
+    h('div', { class: 'banner info' }, tx('catalogHelp')),
+    card(`${tx('catalog')} (${list.length})`, list.length ? h('div', { class: 'tw' }, h('table', { class: 't' },
+      h('thead', null, h('tr', null, [tx('item'), tx('category'), tx('unit'), tx('itemCost'), tx('listPrice'), tx('usedIn')].map((x) => h('th', null, x)))),
+      h('tbody', null, list.map((i) => h('tr', { class: 'r', onclick: () => editItem(i) },
+        h('td', null, h('span', { class: 'ref' }, i.code), ' ', iname(i), !i.active ? [' ', h('span', { class: 'pill' }, tx('inactiveItem'))] : null,
+          h('div', { class: 'xs mut' }, [i.kind === 'service' ? tx('kService') : tx('kProduct'), i.parts ? `${i.parts} ${tx('partsN')}` : null, i.supplier].filter(Boolean).join(' · '))),
+        h('td', { class: 'sm' }, catName(i.category)), h('td', { class: 'sm' }, i.unit ?? '—'), h('td', { class: 'sm num' }, money(num(i.cost))),
+        h('td', { class: 'sm num' }, i.list_price == null ? '—' : money(num(i.list_price))), h('td', { class: 'sm' }, String(i.used_in))))))) :
+      h('div', { class: 'empty' }, items.length ? tx('nothing') : tx('noItems')), { flush: true }),
+  ];
+}
+
+function editItem(i?: Item) {
+  const ro = !canCatalog();
+  const name = h('input', { required: true, value: i?.name ?? '', disabled: ro || undefined }) as HTMLInputElement;
+  const nameTh = h('input', { value: i?.name_th ?? '', disabled: ro || undefined }) as HTMLInputElement;
+  const kind = h('select', { disabled: ro || undefined }, opt('product', tx('kProduct'), (i?.kind ?? 'product') === 'product'), opt('service', tx('kService'), i?.kind === 'service')) as HTMLSelectElement;
+  const cat = h('select', { disabled: ro || undefined }, cfg.categories.map((c) => opt(c.key, lang === 'th' && c.th ? c.th : c.en, c.key === i?.category))) as HTMLSelectElement;
+  const unit = h('input', { value: i?.unit ?? '', disabled: ro || undefined }) as HTMLInputElement;
+  const cost = h('input', { type: 'number', min: 0, step: 'any', value: i?.cost ?? 0, disabled: ro || undefined }) as HTMLInputElement;
+  const list = h('input', { type: 'number', min: 0, step: 'any', value: i?.list_price ?? '', disabled: ro || undefined }) as HTMLInputElement;
+  const supplier = h('input', { value: i?.supplier ?? '', disabled: ro || undefined }) as HTMLInputElement;
+  const desc = h('textarea', { rows: 2, disabled: ro || undefined }, i?.description ?? '') as HTMLTextAreaElement;
+  const active = h('input', { type: 'checkbox', checked: i?.active ?? true, disabled: ro || undefined }) as HTMLInputElement;
+  const ps: Part[] = i ? partsOf(i.id).map((p) => ({ ...p, qty: num(p.qty), unit_cost: num(p.unit_cost) })) : [];
+  const tbody = h('tbody'), sum = h('b');
+  const total = () => { const t = ps.reduce((s, p) => s + p.qty * p.unit_cost, 0); sum.textContent = money(t); cost.disabled = ro || ps.length > 0; if (ps.length) cost.value = String(t); };
+  const draw = () => { tbody.replaceChildren(...ps.map((p, k) => {
+    const c = h('select', { disabled: ro || undefined, onchange: (e: Event) => { p.category = (e.target as HTMLSelectElement).value; const cc = cfg.categories.find((x) => x.key === p.category);
+      if (cc?.unit && !p.unit) p.unit = cc.unit; if (cc?.rate && !p.unit_cost) p.unit_cost = cc.rate; draw(); } },
+      cfg.categories.map((x) => opt(x.key, lang === 'th' && x.th ? x.th : x.en, x.key === p.category)));
+    const t = (key: 'description' | 'unit' | 'supplier') => { const x = h('input', { value: p[key] ?? '', disabled: ro || undefined }) as HTMLInputElement; x.addEventListener('input', () => { p[key] = x.value; }); return x; };
+    const n = (key: 'qty' | 'unit_cost') => { const x = h('input', { type: 'number', min: 0, step: 'any', value: p[key], class: 'qn', disabled: ro || undefined }) as HTMLInputElement;
+      x.addEventListener('input', () => { p[key] = num(x.value); lc.textContent = money(p.qty * p.unit_cost); total(); }); return x; };
+    const lc = h('span', null, money(p.qty * p.unit_cost));
+    return h('tr', null, h('td', null, c), h('td', null, t('description')), h('td', null, n('qty')), h('td', null, t('unit')), h('td', null, n('unit_cost')), h('td', { class: 'num' }, lc),
+      h('td', null, t('supplier')), h('td', null, ro ? null : h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { ps.splice(k, 1); draw(); } }, '×')));
+  })); total(); };
+  draw();
+  const { close } = sheet(i ? `${i.code} · ${iname(i)}` : tx('newItem'), [
+    h('div', { class: 'fg' }, field(tx('itemName'), name), field(tx('nameTh'), nameTh), field(tx('kind'), kind), field(tx('category'), cat), field(tx('unit'), unit),
+      field(tx('supplier'), supplier), field(tx('itemCost'), cost, { help: tx('itemCostHelp') }), field(tx('listPrice'), list, { help: tx('listPriceHelp') })),
+    field(tx('description'), desc, { full: true }),
+    h('div', { class: 'dsec' }, tx('breakdown')), h('div', { class: 'xs mut' }, tx('breakdownHelp')),
+    h('div', { class: 'tw' }, h('table', { class: 't qlines' }, h('thead', null, h('tr', null, [tx('category'), tx('description'), tx('qty'), tx('unit'), tx('unitCost'), tx('lineCost'), tx('supplier'), ''].map((x) => h('th', null, x)))), tbody)),
+    h('div', { class: 'row' }, ro ? null : h('button', { type: 'button', class: 'btn sm', onclick: () => { const c = cfg.categories[0]; ps.push({ category: c.key, description: '', qty: 1, unit: c.unit ?? null, unit_cost: c.rate ?? 0, supplier: null }); draw(); } }, '+ ' + tx('addPart')),
+      h('span', { class: 'grow' }), h('span', { class: 'sm' }, tx('itemCost') + ': '), sum),
+    i ? h('label', { class: 'chk' }, active, ' ', tx('activeItem')) : null,
+  ] as Node[], ro ? [] : [h('button', { type: 'submit', class: 'btn p' }, t('save'))], async () => {
+    try {
+      await rpc('bd_catalog_save', { p: { id: i?.id ?? '', name: name.value, name_th: nameTh.value, kind: kind.value, category: cat.value, unit: unit.value, cost: cost.value,
+        list_price: list.value, supplier: supplier.value, description: desc.value, active: active.checked, parts: ps } });
+      close(); toast(tx('saved')); await refresh();
+    } catch { /* shown */ }
+  });
+}
+
+/** Pick catalog items for a quotation. An item with parts becomes one line per part, grouped under the item's name. */
+function pickCatalog(done: (rows: QLine[]) => void) {
+  const live = items.filter((i) => i.active);
+  if (!live.length) { toast(canCatalog() ? tx('noItemsYou') : tx('noItemsAsk'), 'err'); return; }
+  const qty = new Map<string, number>();
+  const search = h('input', { type: 'search', placeholder: tx('searchCatalog') }) as HTMLInputElement;
+  const ul = h('ul', { class: 'list pick' }), tot = h('b', null, money(0));
+  const sumUp = () => { tot.textContent = money([...qty].reduce((s, [id, n]) => s + n * num(live.find((x) => x.id === id)?.cost), 0)); };
+  const draw = () => {
+    const ql = search.value.toLowerCase();
+    ul.replaceChildren(...live.filter((i) => !ql || [i.code, i.name, i.name_th ?? '', catName(i.category)].some((v) => v.toLowerCase().includes(ql))).map((i) => {
+      const n = h('input', { type: 'number', min: 0, step: 'any', value: qty.get(i.id) ?? '', placeholder: '0', class: 'qn' }) as HTMLInputElement;
+      n.addEventListener('input', () => { const v = num(n.value); if (v > 0) qty.set(i.id, v); else qty.delete(i.id); sumUp(); });
+      return h('li', null, h('div', { class: 'grow' }, h('div', null, h('span', { class: 'ref' }, i.code), ' ', iname(i)),
+        h('div', { class: 'xs mut' }, [catName(i.category), `${money(num(i.cost))} / ${i.unit ?? tx('unitWord')}`, i.parts ? `${i.parts} ${tx('partsN')}` : null].filter(Boolean).join(' · '))), n);
+    }));
+  };
+  search.addEventListener('input', draw); draw();
+  const { close } = sheet(tx('addFromCatalog'), [search, ul, h('div', { class: 'row' }, h('span', { class: 'grow sm' }, tx('pickCost')), tot)],
+    [h('button', { type: 'submit', class: 'btn p' }, tx('addSelected'))], () => {
+      const rows: QLine[] = [];
+      for (const [id, n] of qty) {
+        const i = live.find((x) => x.id === id)!; const ps = partsOf(id);
+        if (!ps.length) rows.push({ category: i.category, description: iname(i), qty: n, unit: i.unit, unit_cost: num(i.cost), unit_price: i.list_price == null ? 0 : num(i.list_price),
+          supplier: i.supplier, show_on_quote: true, catalog_id: i.id, grp: null });
+        else for (const p of ps) rows.push({ category: p.category, description: p.description, qty: num(p.qty) * n, unit: p.unit, unit_cost: num(p.unit_cost), unit_price: 0,
+          supplier: p.supplier, show_on_quote: true, catalog_id: i.id, grp: n === 1 ? iname(i) : `${iname(i)} × ${n}` });
+      }
+      if (!rows.length) { toast(tx('pickNone'), 'err'); return; }
+      close(); done(rows);
+    });
 }
 
 start().catch((e) => mount(root, h('div', { class: 'auth' }, h('div', { class: 'box' }, errText(e), h('button', { class: 'go', onclick: () => location.reload() }, t('retry'))))));
