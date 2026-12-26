@@ -52,7 +52,7 @@ const cname = (c: Cust) => (lang === 'th' && c.name_th ? c.name_th : c.name);
 const isTeam = (owner: string | null) => owner === myId() || people.some((p) => p.id === owner && p.supervisor_id === myId());
 const canEdit = (owner: string | null) => seesAll() || owner === null || isTeam(owner);
 const stagePill = (s: Stage) => h('span', { class: `pill ${s === 'won' ? 'grn' : s === 'lost' ? 'red' : s === 'new' ? '' : 'amb'}` }, tx(('s_' + s) as TKey));
-const goTab = (k: Tab) => { tab = k; custOpen = null; quoteOpen = null; qEdit = null; contractOpen = null; history.replaceState(null, '', '#' + (k === 'dashboard' ? 'team' : k)); render(); };
+const goTab = (k: Tab) => { tab = k; custOpen = null; quoteOpen = null; qEdit = null; contractOpen = null; history.replaceState(null, '', '#' + k); render(); };
 const kpi = (v: string | number, l: string, tone = '', go?: () => void) =>
   h(go ? 'button' : 'div', { class: `kpi ${tone}`, onclick: go }, h('div', { class: 'v' }, v), h('div', { class: 'l' }, l));
 const srcLabel = (s: string | null) => (s ? (SOURCES.includes(s) ? tx(('src_' + s) as TKey) : s) : '—');
