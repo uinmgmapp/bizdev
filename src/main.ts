@@ -32,7 +32,9 @@ const KINDS = ['call', 'visit', 'meeting', 'email', 'demo', 'note'];
 
 const root = document.getElementById('app')!;
 let me: Whoami;
-let tab: Tab = (TABS as readonly string[]).includes(location.hash.slice(1)) ? location.hash.slice(1) as Tab : 'dashboard';
+/** The page in the address: Self/Team in the menu opens the overview, shown as #team (old #dashboard links still work). */
+const hashKey = () => { const k = location.hash.slice(1); return k === 'team' ? 'dashboard' : k; };
+let tab: Tab = (TABS as readonly string[]).includes(hashKey()) ? hashKey() as Tab : 'dashboard';
 let custs: Cust[] = [], contacts: Contact[] = [], leads: Lead[] = [], acts: Act[] = [], people: Person[] = [];
 let custOpen: Cust | null = null;
 let lTab: 'board' | 'list' | 'closed' = 'board';
@@ -50,7 +52,7 @@ const cname = (c: Cust) => (lang === 'th' && c.name_th ? c.name_th : c.name);
 const isTeam = (owner: string | null) => owner === myId() || people.some((p) => p.id === owner && p.supervisor_id === myId());
 const canEdit = (owner: string | null) => seesAll() || owner === null || isTeam(owner);
 const stagePill = (s: Stage) => h('span', { class: `pill ${s === 'won' ? 'grn' : s === 'lost' ? 'red' : s === 'new' ? '' : 'amb'}` }, tx(('s_' + s) as TKey));
-const goTab = (k: Tab) => { tab = k; custOpen = null; quoteOpen = null; qEdit = null; contractOpen = null; history.replaceState(null, '', '#' + k); render(); };
+const goTab = (k: Tab) => { tab = k; custOpen = null; quoteOpen = null; qEdit = null; contractOpen = null; history.replaceState(null, '', '#' + (k === 'dashboard' ? 'team' : k)); render(); };
 const kpi = (v: string | number, l: string, tone = '', go?: () => void) =>
   h(go ? 'button' : 'div', { class: `kpi ${tone}`, onclick: go }, h('div', { class: 'v' }, v), h('div', { class: 'l' }, l));
 const srcLabel = (s: string | null) => (s ? (SOURCES.includes(s) ? tx(('src_' + s) as TKey) : s) : '—');
