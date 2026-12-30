@@ -81,7 +81,17 @@ async function start() {
   if (isImpl() && ['leads', 'quotes', 'catalog', 'settings'].includes(tab)) tab = 'contracts';
   if (tab === 'settings' && !may('settings')) tab = 'dashboard';
   await loadAll();
+  // Search opens a lead, customer or contract with #open=l:<id> / c:<id> / k:<id>
+  const om = /^#open=([lck]):([0-9a-f-]{36})$/.exec(location.hash);
+  let ol: Lead | undefined;
+  if (om) {
+    if (om[1] === 'c') { custOpen = custs.find((c) => c.id === om[2]) ?? null; tab = 'customers'; }
+    else if (om[1] === 'k') { contractOpen = contracts.find((k) => k.id === om[2]) ?? null; tab = 'contracts'; }
+    else { ol = leads.find((l) => l.id === om[2]); tab = 'leads'; }
+    history.replaceState(null, '', '#' + tab);
+  }
   render();
+  if (ol) showLead(ol);
 }
 
 async function loadAll() {
